@@ -48,7 +48,14 @@ sealed interface VpnStatus {
     data class Error(val message: String) : VpnStatus
 }
 
-data class Traffic(val rxSpeed: Long = 0, val txSpeed: Long = 0, val rxTotal: Long = 0, val txTotal: Long = 0)
+data class Traffic(
+    val rxSpeed: Long = 0,
+    val txSpeed: Long = 0,
+    val rxTotal: Long = 0,
+    val txTotal: Long = 0,
+    /** время замера, обновляется раз в секунду */
+    val timestamp: Long = 0,
+)
 
 class NexoVpnService : VpnService() {
 
@@ -73,6 +80,11 @@ class NexoVpnService : VpnService() {
             ContextCompat.startForegroundService(
                 context, Intent(context, NexoVpnService::class.java).setAction(ACTION_START)
             )
+        }
+
+        /** Сбросить показанную ошибку (например, перед новой попыткой). */
+        fun clearError() {
+            if (_status.value is VpnStatus.Error) _status.value = VpnStatus.Idle
         }
 
         fun stop(context: Context) {
@@ -186,11 +198,12 @@ class NexoVpnService : VpnService() {
             val tx0 = TrafficStats.getUidTxBytes(uid)
             var lastRx = rx0
             var lastTx = tx0
+            _traffic.value = Traffic(timestamp = System.currentTimeMillis())
             while (isActive) {
                 delay(1000)
                 val rx = TrafficStats.getUidRxBytes(uid)
                 val tx = TrafficStats.getUidTxBytes(uid)
-                _traffic.value = Traffic(rx - lastRx, tx - lastTx, rx - rx0, tx - tx0)
+                _traffic.value = Traffic(rx - lastRx, tx - lastTx, rx - rx0, tx - tx0, System.currentTimeMillis())
                 lastRx = rx; lastTx = tx
             }
         }

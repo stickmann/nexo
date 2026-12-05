@@ -7,3 +7,4 @@ app/libs/*.aar
 app/src/main/assets/*.dat
 *.keystore
 *.jks
+ci-out/

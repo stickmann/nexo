@@ -34,7 +34,6 @@ import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -259,7 +258,7 @@ fun FlagBadge(flag: String?, protocol: String) {
 fun PingBadge(ping: Long?) {
     when {
         ping == null -> {}
-        ping == Store.PING_TESTING -> CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = Muted)
+        ping == Store.PING_TESTING -> Text("···", color = Muted, fontSize = 13.sp)
         ping < 0 -> Text("—", color = Red, fontSize = 13.sp)
         else -> {
             val c = when { ping < 300 -> Green; ping < 800 -> Amber; else -> Red }

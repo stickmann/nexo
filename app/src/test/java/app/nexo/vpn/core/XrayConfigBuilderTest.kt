@@ -1,0 +1,170 @@
+package app.nexo.vpn.core
+
+import app.nexo.vpn.data.AppSettings
+import app.nexo.vpn.data.LinkParser
+import app.nexo.vpn.data.Protocol
+import app.nexo.vpn.data.RoutingMode
+import app.nexo.vpn.data.ServerProfile
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+
+@RunWith(RobolectricTestRunner::class)
+class XrayConfigBuilderTest {
+
+    private val uuid = "b831381d-6324-4d53-ad4f-8cda48b30811"
+    private val settings = AppSettings()
+
+    private fun profile(link: String) = LinkParser.parse(link)!!
+    private fun config(p: ServerProfile, s: AppSettings = settings, geo: Boolean = true) =
+        JSONObject(XrayConfigBuilder.build(p, s, geo))
+    private fun proxy(c: JSONObject) = c.getJSONArray("outbounds").getJSONObject(0)
+    private fun stream(c: JSONObject) = proxy(c).getJSONObject("streamSettings")
+    private fun JSONArray.strings() = (0 until length()).map { get(it).toString() }
+    private fun rules(c: JSONObject) = c.getJSONObject("routing").getJSONArray("rules")
+        .let { a -> (0 until a.length()).map { a.getJSONObject(it) } }
+
+    private val reality = "vless://$uuid@r.example.com:443?type=tcp&security=reality&pbk=PK&sid=ab&sni=www.microsoft.com&flow=xtls-rprx-vision#R"
+
+    @Test
+    fun baseStructure() {
+        val c = config(profile(reality))
+        val tun = c.getJSONArray("inbounds").getJSONObject(0)
+        assertEquals("tun", tun.getString("protocol"))
+        assertEquals(1500, tun.getJSONObject("settings").getInt("MTU"))
+        val tags = c.getJSONArray("outbounds").let { a -> (0 until a.length()).map { a.getJSONObject(it).getString("tag") } }
+        assertEquals(listOf("proxy", "direct", "block", "dns-out"), tags)
+        val dnsRule = rules(c).first()
+        assertEquals("dns-out", dnsRule.getString("outboundTag"))
+        assertEquals("53", dnsRule.getString("port"))
+    }
+
+    @Test
+    fun vlessReality() {
+        val c = config(profile(reality))
+        val user = proxy(c).getJSONObject("settings").getJSONArray("vnext").getJSONObject(0)
+            .getJSONArray("users").getJSONObject(0)
+        assertEquals(uuid, user.getString("id"))
+        assertEquals("xtls-rprx-vision", user.getString("flow"))
+        assertEquals("none", user.getString("encryption"))
+        val st = stream(c)
+        assertEquals("tcp", st.getString("network"))
+        assertEquals("reality", st.getString("security"))
+        val r = st.getJSONObject("realitySettings")
+        assertEquals("PK", r.getString("publicKey"))
+        assertEquals("ab", r.getString("shortId"))
+        assertEquals("www.microsoft.com", r.getString("serverName"))
+        assertEquals("chrome", r.getString("fingerprint")) // по умолчанию
+    }
+
+    @Test
+    fun webSocketTls() {
+        val c = config(profile("vless://$uuid@cdn.example.com:443?type=ws&security=tls&host=h.example.com&path=%2Fws&alpn=h2%2Chttp%2F1.1&fp=chrome#w"))
+        val st = stream(c)
+        assertEquals("/ws", st.getJSONObject("wsSettings").getString("path"))
+        assertEquals("h.example.com", st.getJSONObject("wsSettings").getString("host"))
+        val tls = st.getJSONObject("tlsSettings")
+        assertEquals("h.example.com", tls.getString("serverName")) // sni пуст -> host
+        assertEquals(listOf("h2", "http/1.1"), tls.getJSONArray("alpn").strings())
+        assertEquals("chrome", tls.getString("fingerprint"))
+        assertFalse(tls.getBoolean("allowInsecure"))
+    }
+
+    @Test
+    fun tlsServerNameFallsBackToAddress() {
+        val c = config(profile("trojan://pw@t.example.com:443#t"))
+        assertEquals("t.example.com", stream(c).getJSONObject("tlsSettings").getString("serverName"))
+        val srv = proxy(c).getJSONObject("settings").getJSONArray("servers").getJSONObject(0)
+        assertEquals("pw", srv.getString("password"))
+        assertEquals("trojan", proxy(c).getString("protocol"))
+    }
+
+    @Test
+    fun grpcXhttpHttpUpgradeKcp() {
+        assertEquals("svc", stream(config(profile("vless://$uuid@g:443?type=grpc&serviceName=svc#g")))
+            .getJSONObject("grpcSettings").getString("serviceName"))
+        val x = stream(config(profile("vless://$uuid@x:443?type=splithttp&path=%2Fx#x")))
+        assertEquals("xhttp", x.getString("network"))
+        assertEquals("auto", x.getJSONObject("xhttpSettings").getString("mode"))
+        assertEquals("/u", stream(config(profile("vless://$uuid@u:80?type=httpupgrade&path=%2Fu#u")))
+            .getJSONObject("httpupgradeSettings").getString("path"))
+        val k = stream(config(profile("vless://$uuid@k:80?type=kcp&headerType=wechat-video&seed=s1#k")))
+            .getJSONObject("kcpSettings")
+        assertEquals("wechat-video", k.getJSONObject("header").getString("type"))
+        assertEquals("s1", k.getString("seed"))
+    }
+
+    @Test
+    fun tcpHttpHeader() {
+        val c = config(profile("vless://$uuid@h:80?type=tcp&headerType=http&host=a.com%2Cb.com&path=%2Fp#h"))
+        val req = stream(c).getJSONObject("tcpSettings").getJSONObject("header").getJSONObject("request")
+        assertEquals(listOf("/p"), req.getJSONArray("path").strings())
+        assertEquals(listOf("a.com", "b.com"), req.getJSONObject("headers").getJSONArray("Host").strings())
+    }
+
+    @Test
+    fun vmessAndShadowsocks() {
+        val vm = ServerProfile(remark = "v", protocol = Protocol.VMESS, address = "v", port = 1, secret = uuid, alterId = 0, security = "")
+        val user = proxy(config(vm)).getJSONObject("settings").getJSONArray("vnext").getJSONObject(0)
+            .getJSONArray("users").getJSONObject(0)
+        assertEquals("auto", user.getString("security"))
+        val ss = ServerProfile(remark = "s", protocol = Protocol.SHADOWSOCKS, address = "s", port = 2, secret = "pw", security = "aes-128-gcm")
+        val srv = proxy(config(ss)).getJSONObject("settings").getJSONArray("servers").getJSONObject(0)
+        assertEquals("aes-128-gcm", srv.getString("method"))
+        assertEquals("pw", srv.getString("password"))
+        assertEquals(2, srv.getInt("port"))
+    }
+
+    @Test
+    fun routingModes() {
+        val p = profile(reality)
+        fun ipRules(c: JSONObject) = rules(c).filter { it.has("ip") }.flatMap { it.getJSONArray("ip").strings() }
+
+        val global = config(p, settings.copy(routing = RoutingMode.GLOBAL))
+        assertTrue(ipRules(global).isEmpty())
+
+        val lan = config(p, settings.copy(routing = RoutingMode.BYPASS_LAN))
+        assertTrue("10.0.0.0/8" in ipRules(lan))
+        assertFalse("geoip:ru" in ipRules(lan))
+
+        val ru = config(p, settings.copy(routing = RoutingMode.BYPASS_RU), geo = true)
+        assertTrue("geoip:ru" in ipRules(ru))
+        assertEquals("IPIfNonMatch", ru.getJSONObject("routing").getString("domainStrategy"))
+        val firstDns = ru.getJSONObject("dns").getJSONArray("servers").getJSONObject(0)
+        assertEquals("77.88.8.8", firstDns.getString("address"))
+
+        // без geo-файлов режим «Обход РФ» откатывается к обходу LAN, иначе ядро не запустится
+        val ruNoGeo = config(p, settings.copy(routing = RoutingMode.BYPASS_RU), geo = false)
+        assertFalse("geoip:ru" in ipRules(ruNoGeo))
+        assertTrue("10.0.0.0/8" in ipRules(ruNoGeo))
+    }
+
+    @Test
+    fun dnsList() {
+        val c = config(profile(reality), settings.copy(dns = "1.1.1.1, 8.8.8.8;9.9.9.9", routing = RoutingMode.GLOBAL))
+        assertEquals(listOf("1.1.1.1", "8.8.8.8", "9.9.9.9"), c.getJSONObject("dns").getJSONArray("servers").strings())
+        val empty = config(profile(reality), settings.copy(dns = " ", routing = RoutingMode.GLOBAL))
+        assertEquals(listOf("1.1.1.1"), empty.getJSONObject("dns").getJSONArray("servers").strings())
+    }
+
+    @Test
+    fun muxOnlyWithoutFlow() {
+        val withFlow = config(profile(reality), settings.copy(mux = true))
+        assertFalse(proxy(withFlow).has("mux"))
+        val plain = config(profile("vless://$uuid@p:443?type=ws#p"), settings.copy(mux = true))
+        assertTrue(proxy(plain).getJSONObject("mux").getBoolean("enabled"))
+    }
+
+    @Test
+    fun pingConfigHasOnlyOutbound() {
+        val c = JSONObject(XrayConfigBuilder.buildForPing(profile(reality), settings.copy(mux = true)))
+        assertFalse(c.has("inbounds"))
+        assertEquals(1, c.getJSONArray("outbounds").length())
+        assertFalse(proxy(c).has("mux"))
+    }
+}

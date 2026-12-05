@@ -37,11 +37,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -59,7 +55,6 @@ import app.nexo.vpn.data.Store
 import app.nexo.vpn.data.Subscription
 import app.nexo.vpn.vpn.NexoVpnService
 import app.nexo.vpn.vpn.VpnStatus
-import kotlinx.coroutines.delay
 
 @Composable
 fun HomeScreen(vm: MainViewModel, onToggle: () -> Unit, openServers: () -> Unit, modifier: Modifier = Modifier) {
@@ -69,11 +64,6 @@ fun HomeScreen(vm: MainViewModel, onToggle: () -> Unit, openServers: () -> Unit,
     val pings by Store.pings.collectAsStateWithLifecycle()
     val selected = state.selected
     val sub = state.subscriptions.firstOrNull { it.id == selected?.subId } ?: state.subscriptions.firstOrNull()
-
-    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(status) {
-        while (status is VpnStatus.Connected) { now = System.currentTimeMillis(); delay(1000) }
-    }
 
     Column(
         modifier = modifier
@@ -100,7 +90,7 @@ fun HomeScreen(vm: MainViewModel, onToggle: () -> Unit, openServers: () -> Unit,
         Text(title, color = color, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
         val connected = status as? VpnStatus.Connected
         Text(
-            if (connected != null) formatDuration(now - connected.since) else " ",
+            if (connected != null) formatDuration((traffic.timestamp - connected.since).coerceAtLeast(0)) else " ",
             color = Muted, fontSize = 15.sp, modifier = Modifier.padding(top = 4.dp),
         )
         if (connected != null) {
@@ -133,23 +123,11 @@ private fun ConnectButton(status: VpnStatus, enabled: Boolean, onClick: () -> Un
         else -> Accent
     }
     val color by animateColorAsState(target, tween(400), label = "btn")
-    val pulse = rememberInfiniteTransition(label = "pulse")
-    val ring by pulse.animateFloat(
-        initialValue = 1f, targetValue = 1.25f,
-        animationSpec = infiniteRepeatable(tween(1200, easing = LinearEasing), RepeatMode.Restart), label = "ring",
-    )
-    val ringAlpha by pulse.animateFloat(
-        initialValue = 0.5f, targetValue = 0f,
-        animationSpec = infiniteRepeatable(tween(1200, easing = LinearEasing), RepeatMode.Restart), label = "alpha",
-    )
-    val animate = status is VpnStatus.Connecting || status is VpnStatus.Connected
-
     Box(contentAlignment = Alignment.Center, modifier = Modifier.size(240.dp)) {
-        if (animate) {
-            Box(
-                Modifier.size(180.dp).scale(ring).clip(CircleShape)
-                    .background(color.copy(alpha = ringAlpha))
-            )
+        // Бесконечная анимация только на время подключения: в покое экран не тратит батарею
+        if (status is VpnStatus.Connecting) PulseRing(color)
+        if (status is VpnStatus.Connected) {
+            Box(Modifier.size(210.dp).clip(CircleShape).background(color.copy(alpha = 0.12f)))
         }
         Box(
             contentAlignment = Alignment.Center,
@@ -166,6 +144,20 @@ private fun ConnectButton(status: VpnStatus, enabled: Boolean, onClick: () -> Un
             )
         }
     }
+}
+
+@Composable
+private fun PulseRing(color: Color) {
+    val pulse = rememberInfiniteTransition(label = "pulse")
+    val ring by pulse.animateFloat(
+        initialValue = 1f, targetValue = 1.25f,
+        animationSpec = infiniteRepeatable(tween(1200, easing = LinearEasing), RepeatMode.Restart), label = "ring",
+    )
+    val ringAlpha by pulse.animateFloat(
+        initialValue = 0.5f, targetValue = 0f,
+        animationSpec = infiniteRepeatable(tween(1200, easing = LinearEasing), RepeatMode.Restart), label = "alpha",
+    )
+    Box(Modifier.size(180.dp).scale(ring).clip(CircleShape).background(color.copy(alpha = ringAlpha)))
 }
 
 @Composable

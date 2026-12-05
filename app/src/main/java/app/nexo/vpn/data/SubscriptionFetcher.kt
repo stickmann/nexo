@@ -79,11 +79,11 @@ object SubscriptionFetcher {
 
     fun defaultName(url: String): String = runCatching { Uri.parse(url).host }.getOrNull() ?: "Подписка"
 
-    private fun decodeTitle(v: String): String =
+    internal fun decodeTitle(v: String): String =
         if (v.startsWith("base64:")) runCatching { LinkParser.base64(v.removePrefix("base64:")) }.getOrDefault(v)
         else v
 
-    private fun parseUserInfo(v: String): Map<String, Long> =
+    internal fun parseUserInfo(v: String): Map<String, Long> =
         v.split(';').mapNotNull {
             val k = it.substringBefore('=').trim().lowercase()
             val n = it.substringAfter('=', "").trim().toDoubleOrNull()?.toLong()
