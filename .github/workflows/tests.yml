@@ -23,8 +23,17 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Download Xray core and geo files
         run: ./scripts/fetch-deps.sh
+      - name: Cache Robolectric Android images
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-4.14.1-sdk34
       - name: Unit tests
-        run: ./gradlew --no-daemon testDebugUnitTest
+        # Robolectric при первом запуске скачивает образ Android из Maven: повторяем при сбое сети
+        run: ./gradlew --no-daemon testDebugUnitTest || ./gradlew --no-daemon testDebugUnitTest
+      - name: Summary
+        if: always()
+        run: python3 scripts/ci/junit_summary.py "Проверка логики" "app/build/test-results/**/TEST-*.xml"
       - name: Upload report
         if: always()
         uses: actions/upload-artifact@v4
@@ -79,6 +88,17 @@ jobs:
           script: |
             adb logcat -c && (adb logcat -v time > ci-out/logcat.txt 2>&1 &)
             ./gradlew --no-daemon connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.e2eLinks=$(cat ci-out/e2e-links.b64) || (adb exec-out screencap -p > ci-out/last-screen.png; exit 1)
+
+      - name: Summary
+        if: always()
+        run: |
+          python3 scripts/ci/junit_summary.py "Android ${{ matrix.android }} (API ${{ matrix.api }})" "app/build/outputs/androidTest-results/**/TEST-*.xml"
+          echo "::group::logcat (приложение и ядро)"
+          grep -E "NexoVpn|Nexo|GoLog|AndroidRuntime|TestRunner" ci-out/logcat.txt | tail -400 || true
+          echo "::endgroup::"
+          echo "::group::Журнал тестового Xray-сервера"
+          tail -100 ci-out/xray-access.log ci-out/xray-error.log 2>/dev/null || true
+          echo "::endgroup::"
 
       - name: Upload results
         if: always()
