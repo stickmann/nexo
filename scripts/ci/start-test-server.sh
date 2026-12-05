@@ -6,7 +6,7 @@
 # Пишет ссылки в ci-out/e2e-links.txt и base64url-строку для аргумента тестов в ci-out/e2e-links.b64.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-OUT=ci-out
+OUT="$PWD/ci-out"
 mkdir -p "$OUT"
 
 UUID="a3482e88-686a-4a58-8126-99c9df64b7bf"
