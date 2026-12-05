@@ -1,0 +1,237 @@
+package app.nexo.vpn.ui
+
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.PowerSettingsNew
+import androidx.compose.material.icons.rounded.SupportAgent
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.nexo.vpn.data.ServerProfile
+import app.nexo.vpn.data.Store
+import app.nexo.vpn.data.Subscription
+import app.nexo.vpn.vpn.NexoVpnService
+import app.nexo.vpn.vpn.VpnStatus
+import kotlinx.coroutines.delay
+
+@Composable
+fun HomeScreen(vm: MainViewModel, onToggle: () -> Unit, openServers: () -> Unit, modifier: Modifier = Modifier) {
+    val state by Store.state.collectAsStateWithLifecycle()
+    val status by NexoVpnService.status.collectAsStateWithLifecycle()
+    val traffic by NexoVpnService.traffic.collectAsStateWithLifecycle()
+    val pings by Store.pings.collectAsStateWithLifecycle()
+    val selected = state.selected
+    val sub = state.subscriptions.firstOrNull { it.id == selected?.subId } ?: state.subscriptions.firstOrNull()
+
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(status) {
+        while (status is VpnStatus.Connected) { now = System.currentTimeMillis(); delay(1000) }
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(Brush.verticalGradient(listOf(Color(0xFF16204A), Bg)))
+            .padding(horizontal = 20.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Spacer(Modifier.height(16.dp))
+        Text("Nexo VPN", fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.fillMaxWidth())
+        Spacer(Modifier.height(12.dp))
+        sub?.let { SubscriptionCard(it) }
+
+        Spacer(Modifier.weight(1f))
+        ConnectButton(status, enabled = selected != null, onClick = onToggle)
+        Spacer(Modifier.height(24.dp))
+
+        val (title, color) = when (val s = status) {
+            VpnStatus.Idle -> "Не подключено" to Muted
+            VpnStatus.Connecting -> "Подключение…" to Amber
+            is VpnStatus.Connected -> "Подключено" to Green
+            is VpnStatus.Error -> "Ошибка: ${s.message}" to Red
+        }
+        Text(title, color = color, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+        val connected = status as? VpnStatus.Connected
+        Text(
+            if (connected != null) formatDuration(now - connected.since) else " ",
+            color = Muted, fontSize = 15.sp, modifier = Modifier.padding(top = 4.dp),
+        )
+        if (connected != null) {
+            Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                SpeedLabel(Icons.Rounded.ArrowDownward, formatSpeed(traffic.rxSpeed), Green)
+                SpeedLabel(Icons.Rounded.ArrowUpward, formatSpeed(traffic.txSpeed), Accent)
+            }
+        }
+
+        Spacer(Modifier.weight(1f))
+        ServerCard(selected, selected?.let { pings[it.id] }, onClick = openServers)
+        Spacer(Modifier.height(16.dp))
+    }
+}
+
+@Composable
+private fun SpeedLabel(icon: androidx.compose.ui.graphics.vector.ImageVector, text: String, tint: Color) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, null, tint = tint, modifier = Modifier.size(16.dp))
+        Spacer(Modifier.width(4.dp))
+        Text(text, fontSize = 14.sp)
+    }
+}
+
+@Composable
+private fun ConnectButton(status: VpnStatus, enabled: Boolean, onClick: () -> Unit) {
+    val target = when (status) {
+        is VpnStatus.Connected -> Green
+        VpnStatus.Connecting -> Amber
+        else -> Accent
+    }
+    val color by animateColorAsState(target, tween(400), label = "btn")
+    val pulse = rememberInfiniteTransition(label = "pulse")
+    val ring by pulse.animateFloat(
+        initialValue = 1f, targetValue = 1.25f,
+        animationSpec = infiniteRepeatable(tween(1200, easing = LinearEasing), RepeatMode.Restart), label = "ring",
+    )
+    val ringAlpha by pulse.animateFloat(
+        initialValue = 0.5f, targetValue = 0f,
+        animationSpec = infiniteRepeatable(tween(1200, easing = LinearEasing), RepeatMode.Restart), label = "alpha",
+    )
+    val animate = status is VpnStatus.Connecting || status is VpnStatus.Connected
+
+    Box(contentAlignment = Alignment.Center, modifier = Modifier.size(240.dp)) {
+        if (animate) {
+            Box(
+                Modifier.size(180.dp).scale(ring).clip(CircleShape)
+                    .background(color.copy(alpha = ringAlpha))
+            )
+        }
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(180.dp)
+                .clip(CircleShape)
+                .background(Brush.radialGradient(listOf(color.copy(alpha = 0.35f), Surface1)))
+                .border(3.dp, color, CircleShape)
+                .clickable(enabled = enabled, onClick = onClick),
+        ) {
+            Icon(
+                Icons.Rounded.PowerSettingsNew, contentDescription = "Подключить",
+                tint = if (enabled) color else Muted, modifier = Modifier.size(84.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun SubscriptionCard(sub: Subscription) {
+    val context = LocalContext.current
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Surface1).padding(16.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(sub.name, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, modifier = Modifier.weight(1f),
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (sub.supportUrl.isNotBlank()) {
+                IconButton(onClick = {
+                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(sub.supportUrl))) }
+                }, modifier = Modifier.size(28.dp)) {
+                    Icon(Icons.Rounded.SupportAgent, "Поддержка", tint = Muted)
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        if (sub.total > 0) {
+            Text("Трафик: ${formatBytes(sub.used)} из ${formatBytes(sub.total)}", color = Muted, fontSize = 13.sp)
+            Spacer(Modifier.height(6.dp))
+            LinearProgressIndicator(
+                progress = { (sub.used.toFloat() / sub.total).coerceIn(0f, 1f) },
+                modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
+                color = if (sub.used >= sub.total * 0.9) Red else Accent,
+                trackColor = Surface2,
+            )
+        } else {
+            Text("Трафик: ${formatBytes(sub.used)} · безлимит", color = Muted, fontSize = 13.sp)
+        }
+        if (sub.expire > 0) {
+            val days = ((sub.expire * 1000 - System.currentTimeMillis()) / 86_400_000L)
+            Spacer(Modifier.height(6.dp))
+            Text(
+                if (days >= 0) "Действует до ${formatDate(sub.expire)} (осталось $days дн.)" else "Подписка истекла ${formatDate(sub.expire)}",
+                color = if (days < 3) Amber else Muted, fontSize = 13.sp,
+            )
+        }
+        if (sub.announce.isNotBlank()) {
+            Spacer(Modifier.height(6.dp))
+            Text(sub.announce, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface)
+        }
+    }
+}
+
+@Composable
+private fun ServerCard(server: ServerProfile?, ping: Long?, onClick: () -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Surface1)
+            .clickable(onClick = onClick).padding(16.dp),
+    ) {
+        if (server == null) {
+            Text("Добавьте подписку или сервер", modifier = Modifier.weight(1f), color = Muted)
+        } else {
+            val (flag, name) = splitFlag(server.remark)
+            FlagBadge(flag, server.protocol.title)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(name, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(server.summary, color = Muted, fontSize = 12.sp)
+            }
+            PingBadge(ping)
+        }
+        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = Muted)
+    }
+}

@@ -1,0 +1,105 @@
+package app.nexo.vpn.data
+
+import kotlinx.serialization.Serializable
+import java.util.UUID
+
+@Serializable
+enum class Protocol(val title: String) {
+    VLESS("VLESS"), VMESS("VMess"), TROJAN("Trojan"), SHADOWSOCKS("Shadowsocks")
+}
+
+@Serializable
+data class ServerProfile(
+    val id: String = UUID.randomUUID().toString(),
+    val subId: String? = null,
+    val remark: String,
+    val protocol: Protocol,
+    val address: String,
+    val port: Int,
+    /** UUID для VLESS/VMess, пароль для Trojan/Shadowsocks */
+    val secret: String = "",
+    val alterId: Int = 0,
+    /** VMess: шифр, Shadowsocks: метод, VLESS: encryption */
+    val security: String = "",
+    val flow: String = "",
+    /** tcp, ws, grpc, httpupgrade, xhttp, kcp */
+    val network: String = "tcp",
+    val headerType: String = "",
+    val host: String = "",
+    /** path для ws/httpupgrade/xhttp, serviceName для grpc, seed для kcp */
+    val path: String = "",
+    val mode: String = "",
+    /** "", tls, reality */
+    val tls: String = "",
+    val sni: String = "",
+    val alpn: String = "",
+    val fingerprint: String = "",
+    val publicKey: String = "",
+    val shortId: String = "",
+    val spiderX: String = "",
+    val allowInsecure: Boolean = false,
+    val rawLink: String = "",
+) {
+    val summary: String
+        get() = buildList {
+            add(protocol.title)
+            if (tls.isNotBlank()) add(tls.uppercase())
+            add(network.uppercase())
+        }.joinToString(" · ")
+}
+
+@Serializable
+data class Subscription(
+    val id: String = UUID.randomUUID().toString(),
+    val name: String,
+    val url: String,
+    val lastUpdated: Long = 0,
+    val upload: Long = 0,
+    val download: Long = 0,
+    val total: Long = 0,
+    /** unix-время в секундах, 0 — бессрочно */
+    val expire: Long = 0,
+    val updateIntervalHours: Int = 0,
+    val supportUrl: String = "",
+    val announce: String = "",
+) {
+    val used: Long get() = upload + download
+}
+
+@Serializable
+enum class RoutingMode(val title: String, val hint: String) {
+    GLOBAL("Глобально", "Весь трафик через VPN"),
+    BYPASS_LAN("Обход локальных сетей", "Локальные адреса — напрямую"),
+    BYPASS_RU("Обход РФ", "Российские сайты и IP — напрямую (нужны geo-файлы)"),
+}
+
+@Serializable
+enum class PerAppMode(val title: String) {
+    OFF("Выключено (все приложения)"),
+    PROXY_ONLY("Только выбранные через VPN"),
+    BYPASS("Выбранные в обход VPN"),
+}
+
+@Serializable
+data class AppSettings(
+    val routing: RoutingMode = RoutingMode.BYPASS_LAN,
+    val dns: String = "1.1.1.1, 8.8.8.8",
+    val ipv6: Boolean = false,
+    val mux: Boolean = false,
+    val autoUpdateSubs: Boolean = true,
+    val perAppMode: PerAppMode = PerAppMode.OFF,
+    val perAppPackages: Set<String> = emptySet(),
+    val pingUrl: String = "https://www.gstatic.com/generate_204",
+    val userAgent: String = "NexoVPN/1.0",
+)
+
+@Serializable
+data class AppState(
+    val servers: List<ServerProfile> = emptyList(),
+    val subscriptions: List<Subscription> = emptyList(),
+    val settings: AppSettings = AppSettings(),
+    val selectedId: String? = null,
+) {
+    val selected: ServerProfile?
+        get() = servers.firstOrNull { it.id == selectedId } ?: servers.firstOrNull()
+}

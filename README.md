@@ -1,0 +1,57 @@
+# Nexo VPN
+
+Android-клиент для прокси-подписок на базе **Xray-core**, похожий по функциям на Happ / v2rayNG.
+
+## Возможности
+
+- Протоколы: **VLESS** (включая REALITY и XTLS Vision), **VMess**, **Trojan**, **Shadowsocks**
+- Транспорты: TCP (в т.ч. HTTP-обфускация), WebSocket, gRPC, HTTPUpgrade, XHTTP, mKCP; TLS / REALITY, uTLS-отпечатки
+- **Подписки**: импорт по URL, автообновление, заголовки панелей (`profile-title`, `subscription-userinfo`,
+  `profile-update-interval`, `support-url`, `announce`) — карточка с трафиком, датой окончания и кнопкой поддержки.
+  Отправляются заголовки `x-hwid`, `x-device-os`, `x-ver-os`, `x-device-model` (для HWID-лимитов в Remnawave и др.)
+- Импорт: из буфера обмена, по QR-коду, через «Поделиться», по deep link `nexo://add/<ссылка>`
+- Системный VPN (TUN, обрабатывается самим Xray), без root
+- Проверка задержки всех серверов, автовыбор самого быстрого
+- Маршрутизация: глобально / обход локальных сетей / обход РФ (geoip:ru + домены .ru/.su/.рф)
+- Раздельное туннелирование по приложениям (только выбранные / все кроме выбранных)
+- Плитка в шторке быстрых настроек, уведомление с кнопкой «Отключить», поддержка Always-on VPN
+- Скорость скачивания и отдачи, таймер соединения
+
+## Сборка
+
+Нужны JDK 17 и Android SDK (platform 35).
+
+```bash
+./scripts/fetch-deps.sh      # скачивает libv2ray.aar и geoip/geosite
+./gradlew assembleRelease    # APK в app/build/outputs/apk/release/
+```
+
+Или запушьте репозиторий на GitHub: workflow `.github/workflows/build.yml` соберёт APK
+и приложит его к запуску в разделе **Actions → Artifacts**.
+
+Release-сборка подписана debug-ключом. Перед публикацией подключите свой keystore в `app/build.gradle.kts`.
+
+## Структура
+
+```
+app/src/main/java/app/nexo/vpn/
+├── NexoApp.kt                  инициализация хранилища и ядра
+├── data/
+│   ├── Models.kt               сервер, подписка, настройки
+│   ├── Store.kt                хранение состояния (JSON)
+│   ├── LinkParser.kt           vless:// vmess:// trojan:// ss:// + base64-подписки
+│   └── SubscriptionFetcher.kt  загрузка подписок и их метаданных
+├── core/
+│   ├── XrayConfigBuilder.kt    генерация конфигурации Xray
+│   └── Geo.kt                  geo-файлы
+├── vpn/
+│   ├── NexoVpnService.kt       VpnService + ядро Xray (TUN)
+│   └── VpnTileService.kt       плитка быстрых настроек
+└── ui/                         Jetpack Compose: главная, серверы, настройки, выбор приложений
+```
+
+## Свои настройки
+
+- Название и пакет: `app/build.gradle.kts` (`applicationId`), `res/values/strings.xml`
+- Цвета: `ui/Theme.kt`
+- Чтобы встроить подписку своего сервиса по умолчанию, добавьте её в `MainViewModel.init`.
