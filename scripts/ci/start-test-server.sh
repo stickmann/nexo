@@ -25,10 +25,11 @@ unzip -oq "$OUT/xray.zip" -d "$OUT/xray"
 echo "→ TLS-сертификат для Trojan"
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 7 \
   -keyout "$OUT/key.pem" -out "$OUT/cert.pem" -subj "/CN=nexo.test" 2>/dev/null
+CERT_SHA256=$(openssl x509 -in "$OUT/cert.pem" -outform der | sha256sum | cut -d' ' -f1)
 
 cat > "$OUT/server.json" <<JSON
 {
-  "log": { "loglevel": "info", "access": "$OUT/xray-access.log", "error": "$OUT/xray-error.log" },
+  "log": { "loglevel": "debug", "access": "$OUT/xray-access.log", "error": "$OUT/xray-error.log" },
   "inbounds": [
     { "tag": "vless-tcp", "port": 10001, "protocol": "vless",
       "settings": { "clients": [ { "id": "$UUID" } ], "decryption": "none" } },
@@ -66,7 +67,7 @@ cat > "$OUT/e2e-links.txt" <<LINKS
 vless://$UUID@$HOST:10001?type=tcp&encryption=none#vless-tcp
 vless://$UUID@$HOST:10002?type=tcp&security=reality&pbk=$REALITY_PUBLIC&sid=$SHORT_ID&sni=www.microsoft.com&fp=chrome&flow=xtls-rprx-vision&encryption=none#vless-reality
 vmess://$(printf '%s' "$VMESS_JSON" | base64 -w0)
-trojan://$PASS@$HOST:10004?security=tls&sni=nexo.test&allowInsecure=1#trojan-tls
+trojan://$PASS@$HOST:10004?security=tls&sni=nexo.test&pcs=$CERT_SHA256#trojan-tls
 ss://$SS_USER@$HOST:10005#shadowsocks
 vless://$UUID@$HOST:10006?type=grpc&serviceName=nexo&encryption=none#vless-grpc
 LINKS

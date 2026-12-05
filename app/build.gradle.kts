@@ -54,6 +54,10 @@ android {
         compose = true
         buildConfig = true
     }
+    androidResources {
+        // geoip.dat/geosite.dat копируются из APK как есть
+        noCompress += listOf("dat")
+    }
     packaging {
         jniLibs { useLegacyPackaging = true }
     }

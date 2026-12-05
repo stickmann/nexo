@@ -72,7 +72,7 @@ class XrayConfigBuilderTest {
         assertEquals("h.example.com", tls.getString("serverName")) // sni пуст -> host
         assertEquals(listOf("h2", "http/1.1"), tls.getJSONArray("alpn").strings())
         assertEquals("chrome", tls.getString("fingerprint"))
-        assertFalse(tls.getBoolean("allowInsecure"))
+        assertFalse(tls.has("allowInsecure")) // удалён в Xray 26
     }
 
     @Test
@@ -97,6 +97,21 @@ class XrayConfigBuilderTest {
             .getJSONObject("kcpSettings")
         assertEquals("wechat-video", k.getJSONObject("header").getString("type"))
         assertEquals("s1", k.getString("seed"))
+    }
+
+    @Test
+    fun pinnedCertificateReplacesAllowInsecure() {
+        val c = config(profile("trojan://pw@t.example.com:443?allowInsecure=1&pcs=ab12&vcn=real.example.com#t"))
+        val tls = stream(c).getJSONObject("tlsSettings")
+        assertFalse(tls.has("allowInsecure"))
+        assertEquals("ab12", tls.getString("pinnedPeerCertSha256"))
+        assertEquals("real.example.com", tls.getString("verifyPeerCertByName"))
+    }
+
+    @Test
+    fun logLevelFromSettings() {
+        assertEquals("debug", config(profile(reality), settings.copy(logLevel = "debug"))
+            .getJSONObject("log").getString("loglevel"))
     }
 
     @Test

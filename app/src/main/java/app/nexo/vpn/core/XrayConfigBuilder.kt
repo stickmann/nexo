@@ -69,7 +69,7 @@ object XrayConfigBuilder {
             .forEach { dnsServers.put(it) }
 
         return JSONObject()
-            .put("log", JSONObject().put("loglevel", "warning"))
+            .put("log", JSONObject().put("loglevel", s.logLevel))
             .put("dns", JSONObject().put("servers", dnsServers).put("queryStrategy", if (s.ipv6) "UseIP" else "UseIPv4"))
             .put("inbounds", inbounds)
             .put("outbounds", outbounds)
@@ -172,8 +172,10 @@ object XrayConfigBuilder {
         when (p.tls) {
             "tls" -> ss.put("security", "tls").put("tlsSettings", JSONObject()
                 .put("serverName", p.sni.ifBlank { p.host.substringBefore(',').ifBlank { p.address } })
-                .put("allowInsecure", p.allowInsecure)
                 .apply {
+                    // allowInsecure удалён в Xray 26: вместо него закрепление сертификата по SHA-256
+                    if (p.pinnedCertSha256.isNotBlank()) put("pinnedPeerCertSha256", p.pinnedCertSha256)
+                    if (p.verifyCertName.isNotBlank()) put("verifyPeerCertByName", p.verifyCertName)
                     if (p.alpn.isNotBlank()) put("alpn", JSONArray(p.alpn.split(',').map { it.trim() }))
                     if (p.fingerprint.isNotBlank()) put("fingerprint", p.fingerprint)
                 })

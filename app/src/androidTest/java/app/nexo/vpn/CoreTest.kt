@@ -29,10 +29,10 @@ class CoreTest {
         "vless-ws-tls" to "vless://$uuid@w.example.com:443?type=ws&security=tls&host=w.example.com&path=%2Fws&alpn=h2%2Chttp%2F1.1&fp=chrome#w",
         "vless-grpc" to "vless://$uuid@g.example.com:443?type=grpc&serviceName=svc&mode=multi&security=tls#g",
         "vless-xhttp" to "vless://$uuid@x.example.com:443?type=xhttp&path=%2Fx&mode=auto&security=tls#x",
-        "vless-httpupgrade" to "vless://$uuid@u.example.com:80?type=httpupgrade&path=%2Fu&host=u.example.com#u",
-        "vless-kcp" to "vless://$uuid@k.example.com:80?type=kcp&headerType=wechat-video&seed=s#k",
-        "vless-tcp-http" to "vless://$uuid@h.example.com:80?type=tcp&headerType=http&host=a.com&path=%2F#h",
-        "trojan-insecure" to "trojan://pw@t.example.com:443?sni=t.example.com&allowInsecure=1#t",
+        "vless-httpupgrade" to "vless://$uuid@10.0.0.1:80?type=httpupgrade&path=%2Fu&host=u.example.com#u",
+        "vless-kcp" to "vless://$uuid@10.0.0.1:80?type=kcp&headerType=wechat-video&seed=s#k",
+        "vless-tcp-http" to "vless://$uuid@10.0.0.1:80?type=tcp&headerType=http&host=a.com&path=%2F#h",
+        "trojan-pinned-cert" to "trojan://pw@t.example.com:443?sni=t.example.com&allowInsecure=1&pcs=0000000000000000000000000000000000000000000000000000000000000000#t",
         "shadowsocks" to "ss://$ss@s.example.com:8388#s",
     )
 
@@ -46,6 +46,14 @@ class CoreTest {
     fun coreLibraryLoads() {
         val version = Libv2ray.checkVersionX()
         assertTrue("Неожиданная версия: $version", version.contains("Xray"))
+    }
+
+    @Test
+    fun plainVlessToPublicAddressIsRejectedByCore() {
+        // Политика Xray 26; приложение показывает это пользователю понятным текстом
+        val p = LinkParser.parse("vless://$uuid@8.8.8.8:80?type=tcp#plain")!!
+        val error = startAndStop(XrayConfigBuilder.build(p, AppSettings(), geoAvailable = false))
+        assertTrue("Ожидалась ошибка ядра, получено: $error", error?.contains("prohibited") == true)
     }
 
     @Test

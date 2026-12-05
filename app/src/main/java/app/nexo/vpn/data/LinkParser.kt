@@ -112,6 +112,8 @@ object LinkParser {
             shortId = q["sid"].orEmpty(),
             spiderX = q["spx"].orEmpty(),
             allowInsecure = q["allowInsecure"] in setOf("1", "true") || q["insecure"] in setOf("1", "true"),
+            pinnedCertSha256 = q["pcs"].orEmpty(),
+            verifyCertName = q["vcn"].orEmpty(),
             rawLink = link,
         )
     }

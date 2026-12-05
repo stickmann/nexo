@@ -37,7 +37,12 @@ data class ServerProfile(
     val publicKey: String = "",
     val shortId: String = "",
     val spiderX: String = "",
+    /** Устарел: Xray 26 удалил allowInsecure, хранится только для информации */
     val allowInsecure: Boolean = false,
+    /** pinnedPeerCertSha256 (параметр ссылки pcs): SHA-256 сертификата сервера */
+    val pinnedCertSha256: String = "",
+    /** verifyPeerCertByName (параметр ссылки vcn): имя, по которому проверять сертификат */
+    val verifyCertName: String = "",
     val rawLink: String = "",
 ) {
     val summary: String
@@ -91,6 +96,8 @@ data class AppSettings(
     val perAppPackages: Set<String> = emptySet(),
     val pingUrl: String = "https://www.gstatic.com/generate_204",
     val userAgent: String = "NexoVPN/1.0",
+    /** уровень журнала ядра: none, error, warning, info, debug */
+    val logLevel: String = "warning",
 )
 
 @Serializable

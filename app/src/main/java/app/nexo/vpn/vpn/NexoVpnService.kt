@@ -146,12 +146,20 @@ class NexoVpnService : VpnService() {
                 } catch (e: Throwable) {
                     Log.e(TAG, "start failed", e)
                     teardown()
-                    _status.value = VpnStatus.Error(e.message ?: e.javaClass.simpleName)
+                    _status.value = VpnStatus.Error(humanError(e.message ?: e.javaClass.simpleName))
                     ServiceCompat.stopForeground(this@NexoVpnService, ServiceCompat.STOP_FOREGROUND_REMOVE)
                     stopSelf()
                 }
             }
         }
+    }
+
+    /** Ядро возвращает цепочку "a > b > c": показываем суть, известные случаи — по-русски. */
+    private fun humanError(raw: String): String = when {
+        "prohibited unless the server address is a private" in raw ->
+            "Ядро Xray запрещает VLESS без шифрования к публичному адресу: нужен TLS или REALITY"
+        "allowInsecure" in raw -> "Сервер требует allowInsecure, который удалён в Xray 26: нужен параметр pcs"
+        else -> raw.substringAfterLast(" > ").ifBlank { raw }
     }
 
     private fun establishTun(settings: AppSettings, session: String): ParcelFileDescriptor? {

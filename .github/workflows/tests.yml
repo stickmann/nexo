@@ -87,6 +87,7 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           script: |
             adb logcat -c && (adb logcat -v time > ci-out/logcat.txt 2>&1 &)
+            adb shell "echo GET / HTTP/1.0 | nc -w 5 10.0.2.2 8000 | tail -1; nc -w 3 10.0.2.2 10001 < /dev/null; echo nc-10001-rc=\$?" || true
             ./gradlew --no-daemon connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.e2eLinks=$(cat ci-out/e2e-links.b64) || (adb exec-out screencap -p > ci-out/last-screen.png; exit 1)
 
       - name: Summary
@@ -97,7 +98,9 @@ jobs:
           grep -E "NexoVpn|Nexo|GoLog|AndroidRuntime|TestRunner" ci-out/logcat.txt | tail -400 || true
           echo "::endgroup::"
           echo "::group::Журнал тестового Xray-сервера"
-          tail -100 ci-out/xray-access.log ci-out/xray-error.log 2>/dev/null || true
+          ls -la ci-out
+          ss -ltnp | grep -E ':(1000[1-6]|8000) ' || true
+          tail -n 60 ci-out/xray-stdout.log ci-out/xray-access.log ci-out/xray-error.log || true
           echo "::endgroup::"
 
       - name: Upload results

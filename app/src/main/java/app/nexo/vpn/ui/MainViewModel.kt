@@ -144,7 +144,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 sem.withPermit {
                     val d = runCatching {
                         Libv2ray.measureOutboundDelay(XrayConfigBuilder.buildForPing(p, settings), settings.pingUrl)
-                    }.getOrDefault(-1L)
+                    }.onFailure { android.util.Log.w("Nexo", "ping ${p.remark}: ${it.message}") }.getOrDefault(-1L)
                     Store.setPing(p.id, if (d > 0) d else Store.PING_FAILED)
                 }
             }

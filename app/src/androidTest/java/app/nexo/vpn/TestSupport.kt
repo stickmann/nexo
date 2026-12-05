@@ -102,7 +102,7 @@ class TestEnvRule(private val servers: () -> List<ServerProfile> = { emptyList()
             AppState(
                 servers = list,
                 selectedId = list.firstOrNull()?.id,
-                settings = AppSettings(autoUpdateSubs = false, pingUrl = "http://${E2E.TARGET_IP}/"),
+                settings = AppSettings(autoUpdateSubs = false, pingUrl = "http://${E2E.TARGET_IP}/", logLevel = "debug"),
             )
         }
         Store.pings.value = emptyMap()

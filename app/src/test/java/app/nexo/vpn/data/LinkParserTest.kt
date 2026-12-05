@@ -56,6 +56,13 @@ class LinkParserTest {
     }
 
     @Test
+    fun pinnedCertificateParams() {
+        val p = LinkParser.parse("trojan://pw@t.example.com:443?pcs=AB%3ACD&vcn=real.example.com#t")!!
+        assertEquals("AB:CD", p.pinnedCertSha256)
+        assertEquals("real.example.com", p.verifyCertName)
+    }
+
+    @Test
     fun vlessGrpcUsesServiceNameAsPath() {
         val p = LinkParser.parse("vless://$uuid@g.example.com:443?type=grpc&serviceName=svc&mode=multi&security=tls#g")!!
         assertEquals("grpc", p.network)
