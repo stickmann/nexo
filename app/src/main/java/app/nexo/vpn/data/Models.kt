@@ -114,6 +114,12 @@ data class AppState(
 }
 
 
+/** Prevents stale subscription responses from resurrecting deleted or edited subscriptions. */
+object SubscriptionUpdatePolicy {
+    fun canApply(current: Subscription?, requested: Subscription): Boolean =
+        current != null && current.id == requested.id && current.url == requested.url
+}
+
 /** Policy helpers for per-application VPN routing. */
 object PerAppPolicy {
     /**
