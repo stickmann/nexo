@@ -26,9 +26,15 @@ object Store {
 
     fun init(context: Context) {
         file = File(context.filesDir, "state.json")
-        if (file.exists()) {
-            runCatching { _state.value = json.decodeFromString(AppState.serializer(), AtomicFile(file).openRead().bufferedReader().use { it.readText() }) }
-                .onFailure { Log.e("Nexo", "Cannot read state", it) }
+        val atomic = AtomicFile(file)
+        // The base file may be absent while AtomicFile still has a recoverable .bak.
+        if (file.exists() || File(file.path + ".bak").exists()) {
+            runCatching {
+                _state.value = json.decodeFromString(
+                    AppState.serializer(),
+                    atomic.openRead().bufferedReader().use { it.readText() }
+                )
+            }.onFailure { Log.e("Nexo", "Cannot read state", it) }
         }
     }
 
