@@ -10,6 +10,7 @@ import app.nexo.vpn.data.ServerProfile
 import app.nexo.vpn.data.Store
 import app.nexo.vpn.data.Subscription
 import app.nexo.vpn.data.SubscriptionFetcher
+import app.nexo.vpn.data.SubscriptionUpdatePolicy
 import app.nexo.vpn.vpn.NexoVpnService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
