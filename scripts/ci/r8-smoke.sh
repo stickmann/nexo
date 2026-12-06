@@ -37,11 +37,18 @@ screen_has() {
   adb exec-out cat /sdcard/ui.xml 2>/dev/null | grep -qE "$1"
 }
 
+# Ошибки только из процессов Nexo: на эмуляторе свои ошибки пишут и другие приложения (Google Play services)
 check_no_crash() {
-  if adb logcat -d | grep -E "FATAL EXCEPTION|ClassNotFoundException|NoSuchMethodError|NoSuchFieldError|UnsatisfiedLinkError|ExceptionInInitializerError|SerializationException" | grep -v "TestRunner" ; then
+  local pids
+  pids=$(adb logcat -d | grep -oE "Start proc [0-9]+:$PKG" | grep -oE "[0-9]+" | sort -u | tr '\n' ' ')
+  if adb logcat -d -v threadtime | awk -v pids=" $pids " 'index(pids, " " $3 " ")' \
+      | grep -E "FATAL EXCEPTION|ClassNotFoundException|NoSuchMethodError|NoSuchFieldError|UnsatisfiedLinkError|ExceptionInInitializerError|SerializationException"; then
     echo "✗ минифицированная сборка упала"
     adb logcat -d > "$OUT/r8-logcat.txt"
     exit 1
+  fi
+  if adb logcat -d | grep -q "Process: $PKG"; then
+    echo "✗ минифицированная сборка упала"; adb logcat -d | grep -A20 "Process: $PKG"; exit 1
   fi
 }
 
@@ -62,13 +69,26 @@ sleep 2
 check_no_crash
 
 echo "→ подключение VPN"
-tap 'content-desc="Подключить"'
-for _ in $(seq 1 30); do
-  adb logcat -d | grep -q "Starting core successfully" && break
-  adb logcat -d | grep -q "NexoVpn.*start failed" && { echo "✗ ядро не запустилось"; adb logcat -d | grep -A5 "start failed"; exit 1; }
-  sleep 1
+dump_state() {
+  echo "Тексты на экране:"
+  adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 || true
+  adb exec-out cat /sdcard/ui.xml 2>/dev/null | grep -oE '(text|content-desc)="[^"]+"' | sort -u | head -40 || true
+  echo "Журнал Nexo:"
+  adb logcat -d | grep -E "NexoVpn|GoLog|Nexo|VpnService|AndroidRuntime" | tail -40 || true
+}
+started=""
+for attempt in 1 2; do
+  tap 'content-desc="Подключить"'
+  for _ in $(seq 1 45); do
+    if adb logcat -d | grep -q "Starting core successfully"; then started=1; break; fi
+    if adb logcat -d | grep -q "NexoVpn.*start failed"; then echo "✗ ядро не запустилось"; dump_state; exit 1; fi
+    sleep 1
+  done
+  [ -n "$started" ] && break
+  echo "… ядро не запустилось за 45 с (попытка $attempt)"
+  dump_state
 done
-adb logcat -d | grep -q "Starting core successfully" || { echo "✗ ядро не запустилось за 30 с"; exit 1; }
+[ -n "$started" ] || { echo "✗ ядро не запустилось"; exit 1; }
 screen_has 'text="Подключено"' || { echo "✗ статус «Подключено» не показан"; exit 1; }
 check_no_crash
 

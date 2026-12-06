@@ -1,11 +1,17 @@
 name: Release
 
 # Публикация новой версии: git tag v1.2.3 && git push origin v1.2.3
+# или вручную: Actions → Release → Run workflow → версия 1.2.3 (тег создастся сам).
 # Собирает подписанные APK и выкладывает их в GitHub Releases — оттуда их скачивает
 # встроенное обновление приложения.
 on:
   push:
     tags: [ 'v*.*.*' ]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Версия, например 1.0.1'
+        required: true
 
 permissions:
   contents: write
@@ -28,12 +34,15 @@ jobs:
       - uses: gradle/actions/setup-gradle@748248ddd2a24f49513d8f472f81c3a07d4d50e1 # v4.4.4
 
       - name: Version from tag
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
         run: |
-          V="${GITHUB_REF_NAME#v}"
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then V="$INPUT_VERSION"; else V="${GITHUB_REF_NAME#v}"; fi
           if ! [[ "$V" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then echo "::error::тег должен быть вида v1.2.3"; exit 1; fi
           CODE=$(( BASH_REMATCH[1] * 10000 + BASH_REMATCH[2] * 100 + BASH_REMATCH[3] ))
           echo "NEXO_VERSION_NAME=$V" >> "$GITHUB_ENV"
           echo "NEXO_VERSION_CODE=$CODE" >> "$GITHUB_ENV"
+          echo "NEXO_TAG=v$V" >> "$GITHUB_ENV"
           echo "Версия $V (versionCode $CODE)"
 
       - name: Download Xray core and geo files
@@ -72,4 +81,5 @@ jobs:
           done
           cp app/build/outputs/mapping/release/mapping.txt "dist/mapping-$NEXO_VERSION_NAME.txt"
           ls -la dist
-          gh release create "$GITHUB_REF_NAME" dist/* --title "Nexo $NEXO_VERSION_NAME" --generate-notes --verify-tag
+          # При ручном запуске тега ещё нет: gh создаст его на собранном коммите
+          gh release create "$NEXO_TAG" dist/* --title "Nexo $NEXO_VERSION_NAME" --generate-notes --target "$GITHUB_SHA"
