@@ -67,7 +67,7 @@ data class Subscription(
     val updateIntervalHours: Int = 0,
     val supportUrl: String = "",
     val announce: String = "",
-    /** Страница продления/оплаты от провайдера (заголовок profile-web-page-url). */
+    /** Страница продления/оплаты: заголовок profile-shop-page-url, иначе profile-web-page-url. */
     val webPageUrl: String = "",
 ) {
     val used: Long get() = upload + download

@@ -27,7 +27,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("subscription-userinfo",
                              f"upload={GIB}; download={2 * GIB}; total={10 * GIB}; expire={expire}")
             self.send_header("profile-update-interval", "12")
-            self.send_header("profile-web-page-url", "https://example.com/renew")
+            self.send_header("profile-web-page-url", "https://example.com/sub-info")
+            self.send_header("profile-shop-page-url", "https://example.com/renew")
         else:
             body = b"nexo-e2e-ok\n"
             self.send_response(200)

@@ -35,3 +35,15 @@ class RenewalPolicyTest {
         assertFalse(RenewalPolicy.isUrgent(sub(used = 50, total = 100), now))
     }
 }
+
+class RenewalUrlHeaderTest {
+    @Test
+    fun shopPageHasPriorityOverWebPage() {
+        val both = mapOf("profile-shop-page-url" to " https://shop.example.com ", "profile-web-page-url" to "https://info.example.com")
+        assertEquals("https://shop.example.com", SubscriptionFetcher.renewalUrl(both))
+        assertEquals("https://info.example.com", SubscriptionFetcher.renewalUrl(mapOf("profile-web-page-url" to "https://info.example.com")))
+        assertEquals("https://info.example.com",
+            SubscriptionFetcher.renewalUrl(mapOf("profile-shop-page-url" to " ", "profile-web-page-url" to "https://info.example.com")))
+        assertEquals("", SubscriptionFetcher.renewalUrl(emptyMap()))
+    }
+}
