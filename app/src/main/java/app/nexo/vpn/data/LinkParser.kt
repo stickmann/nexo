@@ -8,12 +8,39 @@ import org.json.JSONObject
 object LinkParser {
 
     fun parseMany(text: String, subId: String? = null): List<ServerProfile> =
-        decodeMaybeBase64(text.trim())
+        parseManyInternal(text, subId, null)
+
+    /**
+     * Parses a subscription while rejecting it if it contains more than [maxProfiles]
+     * supported server links. This avoids silently accepting a truncated subscription.
+     */
+    internal fun parseManyLimited(
+        text: String,
+        subId: String? = null,
+        maxProfiles: Int,
+    ): List<ServerProfile> {
+        require(maxProfiles > 0) { "maxProfiles must be positive" }
+        return parseManyInternal(text, subId, maxProfiles)
+    }
+
+    private fun parseManyInternal(
+        text: String,
+        subId: String?,
+        maxProfiles: Int?,
+    ): List<ServerProfile> {
+        val parsed = decodeMaybeBase64(text.trim())
             .lineSequence()
             .map { it.trim() }
             .filter { it.isNotEmpty() && !it.startsWith("#") && !it.startsWith("//") }
             .mapNotNull { line -> runCatching { parse(line, subId) }.getOrNull() }
+            .let { sequence -> if (maxProfiles == null) sequence else sequence.take(maxProfiles + 1) }
             .toList()
+
+        if (maxProfiles != null && parsed.size > maxProfiles) {
+            error("Subscription contains more than $maxProfiles supported profiles")
+        }
+        return parsed
+    }
 
     fun parse(link: String, subId: String? = null): ServerProfile? {
         val lower = link.lowercase()
