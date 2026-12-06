@@ -75,7 +75,7 @@ data class Subscription(
 enum class RoutingMode(val title: String, val hint: String) {
     GLOBAL("Глобально", "Весь трафик через VPN"),
     BYPASS_LAN("Обход локальных сетей", "Локальные адреса — напрямую"),
-    BYPASS_RU("Обход РФ", "Российские сайты и IP — напрямую (нужны geo-файлы)"),
+    BYPASS_RU("Обход РФ", "Российские сайты и IP — напрямую, остальное через VPN"),
 }
 
 @Serializable
@@ -87,7 +87,8 @@ enum class PerAppMode(val title: String) {
 
 @Serializable
 data class AppSettings(
-    val routing: RoutingMode = RoutingMode.BYPASS_LAN,
+    // По умолчанию российские сайты — напрямую (как в Happ): многие из них не пускают зарубежные IP
+    val routing: RoutingMode = RoutingMode.BYPASS_RU,
     val dns: String = "1.1.1.1, 8.8.8.8",
     val ipv6: Boolean = false,
     val mux: Boolean = false,

@@ -14,7 +14,14 @@ object XrayConfigBuilder {
         "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8",
         "169.254.0.0/16", "100.64.0.0/10", "fc00::/7", "fe80::/10",
     )
-    private val ruDomains = listOf("domain:ru", "domain:su", "domain:xn--p1ai")
+    /**
+     * Российские сайты напрямую: зоны .ru/.su/.рф и geosite:category-ru — российские сервисы на
+     * любых доменах (vk.com, yandex.net, CDN маркетплейсов и банков). Многие из них не пускают
+     * зарубежные IP, поэтому через VPN-сервер не открываются.
+     */
+    private val ruDomains = listOf("domain:ru", "domain:su", "domain:xn--p1ai", "geosite:category-ru")
+    /** Заблокированные в РФ СМИ из той же базы — всегда через VPN, даже если они в зоне .ru. */
+    private val ruBlocked = listOf("geosite:category-media-ru-blocked")
 
     fun build(p: ServerProfile, s: AppSettings, geoAvailable: Boolean): String {
         val routing = if (s.routing == RoutingMode.BYPASS_RU && !geoAvailable) RoutingMode.BYPASS_LAN else s.routing
@@ -71,6 +78,7 @@ object XrayConfigBuilder {
             rules.put(JSONObject().put("type", "field").put("ip", JSONArray(privateCidrs)).put("outboundTag", "direct"))
         }
         if (routing == RoutingMode.BYPASS_RU) {
+            rules.put(JSONObject().put("type", "field").put("domain", JSONArray(ruBlocked)).put("outboundTag", "proxy"))
             rules.put(JSONObject().put("type", "field").put("domain", JSONArray(ruDomains)).put("outboundTag", "direct"))
             rules.put(JSONObject().put("type", "field").put("ip", arr("geoip:ru")).put("outboundTag", "direct"))
         }

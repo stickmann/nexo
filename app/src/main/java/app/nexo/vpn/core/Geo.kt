@@ -70,9 +70,9 @@ object Geo {
         }
     }
 
-    /** Проверяет, что обязательный geoip-файл установлен и не пуст. */
-    fun available(context: Context): Boolean {
-        val file = File(context.filesDir, "geoip.dat")
-        return file.isFile && file.length() > 0L
+    /** Оба geo-файла установлены и не пусты (правила geoip:/geosite: без них не дадут ядру запуститься). */
+    fun available(context: Context): Boolean = files.all {
+        val file = File(context.filesDir, it)
+        file.isFile && file.length() > 0L
     }
 }
