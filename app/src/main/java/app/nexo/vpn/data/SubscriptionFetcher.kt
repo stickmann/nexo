@@ -23,6 +23,12 @@ class FetchResult(
     val announce: String,
 )
 
+/** Сервер подписки ответил кодом, отличным от 2xx. */
+class SubscriptionHttpException(val code: Int) : java.io.IOException("HTTP $code")
+
+/** В ответе нет ни одной поддерживаемой ссылки. */
+class EmptySubscriptionException : IllegalStateException("В подписке нет поддерживаемых серверов")
+
 /**
  * Загружает подписку и поддерживает стандартные заголовки панелей.
  * Device metadata is opt-in and is never forwarded to a different redirect origin.
@@ -43,7 +49,7 @@ object SubscriptionFetcher {
         val conn = openConnection(context, url, userAgent, sendDeviceInfo)
         try {
             val code = conn.responseCode
-            if (code !in 200..299) error("HTTP $code")
+            if (code !in 200..299) throw SubscriptionHttpException(code)
             val declaredLength = conn.contentLengthLong
             if (declaredLength > MAX_RESPONSE_BYTES) {
                 error("Subscription response exceeds the 2 MiB limit")
@@ -65,7 +71,7 @@ object SubscriptionFetcher {
 
             val info = parseUserInfo(headers["subscription-userinfo"].orEmpty())
             val servers = LinkParser.parseManyLimited(body, subId, MAX_PROFILES)
-            if (servers.isEmpty()) error("В подписке нет поддерживаемых серверов")
+            if (servers.isEmpty()) throw EmptySubscriptionException()
 
             FetchResult(
                 servers = servers,
@@ -187,6 +193,16 @@ object SubscriptionFetcher {
         307,
         308,
     )
+
+    /**
+     * Панели с лимитом устройств (например, Remnawave) отказывают или отдают пустую подписку,
+     * если клиент не прислал HWID. В этом случае стоит предложить включить передачу данных устройства.
+     */
+    fun mayNeedDeviceInfo(error: Throwable, sendDeviceInfo: Boolean): Boolean =
+        !sendDeviceInfo && (
+            (error is SubscriptionHttpException && error.code in 400..499) ||
+                error is EmptySubscriptionException
+            )
 
     fun defaultName(url: String): String =
         runCatching { Uri.parse(url).host }.getOrNull() ?: "Подписка"

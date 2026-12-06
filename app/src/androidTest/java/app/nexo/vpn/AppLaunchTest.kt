@@ -2,10 +2,12 @@ package app.nexo.vpn
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.Intent
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
@@ -75,6 +77,49 @@ class AppLaunchTest {
         compose.onNodeWithText("Главная").performClick()
         compose.onNodeWithText("Germany").assertIsDisplayed()
         compose.onNodeWithText("VLESS · REALITY · TCP").assertIsDisplayed()
+    }
+
+    @Test
+    fun externalImportNeedsConfirmationAndSurvivesRotation() {
+        val link = "vless://b831381d-6324-4d53-ad4f-8cda48b30811@example.com:443?type=tcp#Shared"
+        compose.activityRule.scenario.onActivity { activity ->
+            activity.startActivity(
+                Intent(activity, MainActivity::class.java)
+                    .setAction(Intent.ACTION_SEND)
+                    .setType("text/plain")
+                    .putExtra(Intent.EXTRA_TEXT, link)
+            )
+        }
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText("Импортировать данные?").fetchSemanticsNodes().isNotEmpty()
+        }
+        assertEquals("без подтверждения ничего не импортируется", 0, Store.state.value.servers.size)
+
+        // поворот экрана / пересоздание Activity не должны терять запрос
+        compose.activityRule.scenario.recreate()
+        compose.onNodeWithText("Импортировать данные?").assertIsDisplayed()
+
+        compose.onNodeWithText("Импортировать").performClick()
+        compose.waitUntil(5_000) { Store.state.value.servers.size == 1 }
+        compose.onNodeWithText("Импортировать данные?").assertDoesNotExist()
+    }
+
+    @Test
+    fun externalImportCanBeCancelled() {
+        compose.activityRule.scenario.onActivity { activity ->
+            activity.startActivity(
+                Intent(activity, MainActivity::class.java)
+                    .setAction(Intent.ACTION_SEND)
+                    .setType("text/plain")
+                    .putExtra(Intent.EXTRA_TEXT, "trojan://pw@example.com:443#Shared")
+            )
+        }
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText("Импортировать данные?").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText("Отмена").performClick()
+        compose.onNodeWithText("Импортировать данные?").assertDoesNotExist()
+        assertEquals(0, Store.state.value.servers.size)
     }
 
     @Test
