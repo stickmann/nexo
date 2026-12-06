@@ -20,8 +20,9 @@ android {
         applicationId = "app.nexo.vpn"
         minSdk = 24
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        // Версию задаёт workflow релиза по тегу vX.Y.Z; локальные и CI-сборки — 1.0.0
+        versionCode = System.getenv("NEXO_VERSION_CODE")?.toIntOrNull() ?: 1
+        versionName = System.getenv("NEXO_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "1.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Скриншоты упавших тестов сохраняются через TestStorage и забираются в build/outputs
@@ -57,12 +58,15 @@ android {
         debug {
             // Отладочная сборка (и тесты в CI) может загружать подписки по HTTP — тестовый сервер без TLS
             buildConfigField("boolean", "ALLOW_CLEARTEXT_SUBSCRIPTIONS", "true")
+            // Debug подписан другим ключом: обновление из релиза поверх него всё равно не встанет
+            buildConfigField("boolean", "UPDATES_ENABLED", "false")
         }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             buildConfigField("boolean", "ALLOW_CLEARTEXT_SUBSCRIPTIONS", "false")
+            buildConfigField("boolean", "UPDATES_ENABLED", "true")
             // Без ключа release-APK собирается неподписанным (app-*-release-unsigned.apk).
             // Отладочный ключ для релиза больше не используется.
             signingConfig = signingConfigs.findByName("release")
@@ -72,6 +76,7 @@ android {
         create("r8check") {
             initWith(getByName("release"))
             signingConfig = signingConfigs.getByName("debug")
+            buildConfigField("boolean", "UPDATES_ENABLED", "false")
             matchingFallbacks += listOf("release")
         }
     }

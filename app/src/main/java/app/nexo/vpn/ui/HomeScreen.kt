@@ -73,7 +73,7 @@ fun HomeScreen(vm: MainViewModel, onToggle: () -> Unit, openServers: () -> Unit,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Spacer(Modifier.height(16.dp))
-        Text("Nexo VPN", fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.fillMaxWidth())
+        Text("Nexo", fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.fillMaxWidth())
         Spacer(Modifier.height(12.dp))
         sub?.let { SubscriptionCard(it) }
 

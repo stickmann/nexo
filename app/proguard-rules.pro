@@ -1,4 +1,4 @@
-# Правила R8 для Nexo VPN
+# Правила R8 для Nexo
 
 # Ядро Xray (gomobile): Go вызывает Java-методы и классы по именам через JNI.
 -keep class go.** { *; }

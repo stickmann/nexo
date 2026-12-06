@@ -12,7 +12,11 @@ import app.nexo.vpn.data.Store
 import app.nexo.vpn.data.Subscription
 import app.nexo.vpn.data.SubscriptionFetcher
 import app.nexo.vpn.data.SubscriptionUpdatePolicy
+import app.nexo.vpn.BuildConfig
+import app.nexo.vpn.update.AppRelease
+import app.nexo.vpn.update.Updater
 import app.nexo.vpn.vpn.NexoVpnService
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -28,6 +32,14 @@ import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import libv2ray.Libv2ray
+
+/** Состояние обновления приложения. */
+sealed interface UpdateState {
+    data object Idle : UpdateState
+    data object Checking : UpdateState
+    data class Available(val release: AppRelease) : UpdateState
+    data class Downloading(val release: AppRelease, val progress: Float) : UpdateState
+}
 
 /** Сообщение внизу экрана; при наличии action показывается кнопка. */
 data class UiMessage(
@@ -67,6 +79,11 @@ class MainViewModel(
 
     val updating = MutableStateFlow(false)
 
+    /** Обновление приложения (объявлено до init: там запускается автопроверка). */
+    val appUpdate = MutableStateFlow<UpdateState>(UpdateState.Idle)
+    private var downloadJob: Job? = null
+
+
     // A refresh for one subscription must not overlap another refresh for the same ID.
     private val subscriptionLocks = ConcurrentHashMap<String, Mutex>()
     private val activeSubscriptionUpdates = AtomicInteger(0)
@@ -81,9 +98,75 @@ class MainViewModel(
             }
             if (due.isNotEmpty()) viewModelScope.launch { due.forEach { update(it, silent = true) } }
         }
+        if (s.settings.checkAppUpdates && System.currentTimeMillis() - s.lastAppUpdateCheck > 12 * 3_600_000L) {
+            checkAppUpdate(manual = false)
+        }
     }
 
     private fun toast(msg: String) { _messages.tryEmit(UiMessage(msg)) }
+
+    // ---- Обновление приложения ----
+
+    /** manual = true — по кнопке в настройках: сообщаем и об отсутствии обновлений, и об ошибках. */
+    fun checkAppUpdate(manual: Boolean) {
+        if (!BuildConfig.UPDATES_ENABLED) {
+            if (manual) toast("Обновления доступны только в релизной сборке")
+            return
+        }
+        if (appUpdate.value != UpdateState.Idle) return
+        appUpdate.value = UpdateState.Checking
+        viewModelScope.launch {
+            try {
+                val release = Updater.check()
+                Store.update { it.copy(lastAppUpdateCheck = System.currentTimeMillis()) }
+                appUpdate.value = if (release != null) UpdateState.Available(release) else UpdateState.Idle
+                if (release == null && manual) toast("Установлена последняя версия ${BuildConfig.VERSION_NAME}")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                appUpdate.value = UpdateState.Idle
+                if (manual) toast("Не удалось проверить обновления: ${e.message}")
+            }
+        }
+    }
+
+    fun startAppUpdate() {
+        val release = (appUpdate.value as? UpdateState.Available)?.release ?: return
+        val ctx = getApplication<Application>()
+        if (!Updater.canInstall(ctx)) {
+            _messages.tryEmit(
+                UiMessage(
+                    "Разрешите Nexo устанавливать приложения, затем нажмите «Обновить» ещё раз",
+                    actionLabel = "Разрешить",
+                    action = { Updater.openInstallPermission(ctx) },
+                )
+            )
+            return
+        }
+        appUpdate.value = UpdateState.Downloading(release, 0f)
+        downloadJob = viewModelScope.launch {
+            try {
+                val apk = Updater.download(ctx, release) { p ->
+                    appUpdate.value = UpdateState.Downloading(release, p)
+                }
+                appUpdate.value = UpdateState.Available(release)
+                Updater.install(ctx, apk)
+            } catch (e: CancellationException) {
+                appUpdate.value = UpdateState.Available(release)
+                throw e
+            } catch (e: Exception) {
+                appUpdate.value = UpdateState.Available(release)
+                toast("Не удалось загрузить обновление: ${e.message}")
+            }
+        }
+    }
+
+    fun cancelAppUpdateDownload() { downloadJob?.cancel() }
+
+    fun dismissAppUpdate() {
+        downloadJob?.cancel()
+        appUpdate.value = UpdateState.Idle
+    }
 
     /** Вставка из буфера, deep link, QR: ссылка на подписку или ссылки серверов. */
     fun importText(raw: String) {

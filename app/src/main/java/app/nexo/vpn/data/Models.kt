@@ -100,6 +100,8 @@ data class AppSettings(
     val sendDeviceInfo: Boolean = false,
     /** уровень журнала ядра: none, error, warning, info, debug */
     val logLevel: String = "warning",
+    /** Проверять новые версии приложения при запуске (не чаще раза в 12 часов). */
+    val checkAppUpdates: Boolean = true,
 )
 
 @Serializable
@@ -108,6 +110,8 @@ data class AppState(
     val subscriptions: List<Subscription> = emptyList(),
     val settings: AppSettings = AppSettings(),
     val selectedId: String? = null,
+    /** Время последней проверки обновлений приложения, мс. */
+    val lastAppUpdateCheck: Long = 0,
 ) {
     val selected: ServerProfile?
         get() = servers.firstOrNull { it.id == selectedId } ?: servers.firstOrNull()

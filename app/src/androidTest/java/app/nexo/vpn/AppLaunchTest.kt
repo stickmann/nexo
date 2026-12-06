@@ -32,7 +32,7 @@ class AppLaunchTest {
 
     @Test
     fun navigatesBetweenTabs() {
-        compose.onNodeWithText("Nexo VPN").assertIsDisplayed()
+        compose.onNodeWithText("Nexo").assertIsDisplayed()
         compose.onNodeWithText("Добавьте подписку или сервер").assertIsDisplayed()
 
         compose.onNodeWithText("Серверы").performClick()

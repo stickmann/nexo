@@ -23,12 +23,5 @@ fun formatDuration(ms: Long): String {
 fun formatDate(unixSec: Long): String =
     SimpleDateFormat("dd.MM.yyyy", Locale.getDefault()).format(Date(unixSec * 1000))
 
-/** Выделяет эмодзи-флаг в начале имени: "🇩🇪 Germany" -> ("🇩🇪", "Germany") */
-fun splitFlag(remark: String): Pair<String?, String> {
-    val cps = remark.codePoints().toArray()
-    if (cps.size >= 2 && cps[0] in 0x1F1E6..0x1F1FF && cps[1] in 0x1F1E6..0x1F1FF) {
-        val flag = String(cps, 0, 2)
-        return flag to String(cps, 2, cps.size - 2).trim().trimStart('|', '-', ' ').ifBlank { remark }
-    }
-    return null to remark
-}
+/** Флаг страны и имя без флага: "🇩🇪 Germany" -> ("🇩🇪", "Germany"), "Германия 1" -> ("🇩🇪", "Германия 1") */
+fun splitFlag(remark: String): Pair<String?, String> = CountryFlags.split(remark)
