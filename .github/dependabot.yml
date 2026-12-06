@@ -1,11 +1,19 @@
-# Обновления закреплённых по SHA действий GitHub Actions и зависимостей Gradle приходят как PR
+# Раз в неделю: один PR для GitHub Actions и один для Gradle (все обновления группой)
 version: 2
 updates:
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
+    open-pull-requests-limit: 1
+    groups:
+      github-actions:
+        patterns: ["*"]
   - package-ecosystem: gradle
     directory: /
     schedule:
       interval: weekly
+    open-pull-requests-limit: 1
+    groups:
+      gradle:
+        patterns: ["*"]
