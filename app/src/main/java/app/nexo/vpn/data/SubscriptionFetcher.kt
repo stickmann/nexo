@@ -48,7 +48,9 @@ object SubscriptionFetcher {
             if (declaredLength > MAX_RESPONSE_BYTES) {
                 error("Subscription response exceeds the 2 MiB limit")
             }
-            val body = String(readBounded(conn.inputStream, MAX_RESPONSE_BYTES), Charsets.UTF_8)
+            val body = conn.inputStream.use { input ->
+                String(readBounded(input, MAX_RESPONSE_BYTES), Charsets.UTF_8)
+            }
 
             val headers = mutableMapOf<String, String>()
             conn.headerFields.forEach { (k, v) ->
