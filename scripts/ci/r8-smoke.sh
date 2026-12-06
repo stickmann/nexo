@@ -37,11 +37,18 @@ screen_has() {
   adb exec-out cat /sdcard/ui.xml 2>/dev/null | grep -qE "$1"
 }
 
+# Ошибки только из процессов Nexo: на эмуляторе свои ошибки пишут и другие приложения (Google Play services)
 check_no_crash() {
-  if adb logcat -d | grep -E "FATAL EXCEPTION|ClassNotFoundException|NoSuchMethodError|NoSuchFieldError|UnsatisfiedLinkError|ExceptionInInitializerError|SerializationException" | grep -v "TestRunner" ; then
+  local pids
+  pids=$(adb logcat -d | grep -oE "Start proc [0-9]+:$PKG" | grep -oE "[0-9]+" | sort -u | tr '\n' ' ')
+  if adb logcat -d -v threadtime | awk -v pids=" $pids " 'index(pids, " " $3 " ")' \
+      | grep -E "FATAL EXCEPTION|ClassNotFoundException|NoSuchMethodError|NoSuchFieldError|UnsatisfiedLinkError|ExceptionInInitializerError|SerializationException"; then
     echo "✗ минифицированная сборка упала"
     adb logcat -d > "$OUT/r8-logcat.txt"
     exit 1
+  fi
+  if adb logcat -d | grep -q "Process: $PKG"; then
+    echo "✗ минифицированная сборка упала"; adb logcat -d | grep -A20 "Process: $PKG"; exit 1
   fi
 }
 
