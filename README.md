@@ -53,7 +53,7 @@ app/src/main/java/app/nexo/vpn/
 ├── NexoApp.kt                  инициализация хранилища и ядра
 ├── data/
 │   ├── Models.kt               сервер, подписка, настройки
-│   ├── Store.kt                хранение состояния (JSON)
+│   ├── Store.kt                хранение состояния (JSON через AtomicFile, с восстановлением при сбое)
 │   ├── LinkParser.kt           vless:// vmess:// trojan:// ss:// + base64-подписки
 │   └── SubscriptionFetcher.kt  загрузка подписок и их метаданных
 ├── core/
