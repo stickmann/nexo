@@ -337,8 +337,12 @@ class MainViewModel(
     suspend fun loadApps(): List<AppInfo> = withContext(Dispatchers.IO) {
         val pm = getApplication<Application>().packageManager
         val self = getApplication<Application>().packageName
-        @Suppress("DEPRECATION")
-        pm.getInstalledApplications(0)
+        // Только приложения с иконкой на рабочем столе: их видно без QUERY_ALL_PACKAGES
+        val launcher = android.content.Intent(android.content.Intent.ACTION_MAIN)
+            .addCategory(android.content.Intent.CATEGORY_LAUNCHER)
+        pm.queryIntentActivities(launcher, 0)
+            .map { it.activityInfo.applicationInfo }
+            .distinctBy { it.packageName }
             .filter { it.packageName != self }
             .map { AppInfo(it.packageName, pm.getApplicationLabel(it).toString(), (it.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0) }
             .sortedBy { it.label.lowercase() }
