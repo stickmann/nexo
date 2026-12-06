@@ -8,29 +8,16 @@ import org.junit.Test
 class SubscriptionFetcherPrivacyTest {
 
     @Test
-    fun deviceMetadataRequiresExplicitOptIn() {
+    fun deviceMetadataIsSentToSubscriptionOrigin() {
         val url = URL("https://subs.example.com/config")
-        assertFalse(SubscriptionFetcher.shouldSendDeviceInfo(false, url, url))
-        assertTrue(SubscriptionFetcher.shouldSendDeviceInfo(true, url, url))
+        assertTrue(SubscriptionFetcher.shouldSendDeviceInfo(url, URL("https://subs.example.com/other")))
     }
 
     @Test
     fun deviceMetadataIsNotForwardedAcrossOrigins() {
         val initial = URL("https://subs.example.com/config")
-        assertFalse(
-            SubscriptionFetcher.shouldSendDeviceInfo(
-                true, initial, URL("https://other.example.com/config")
-            )
-        )
-        assertFalse(
-            SubscriptionFetcher.shouldSendDeviceInfo(
-                true, initial, URL("https://subs.example.com:8443/config")
-            )
-        )
-        assertFalse(
-            SubscriptionFetcher.shouldSendDeviceInfo(
-                true, initial, URL("http://subs.example.com/config")
-            )
-        )
+        assertFalse(SubscriptionFetcher.shouldSendDeviceInfo(initial, URL("https://other.example.com/config")))
+        assertFalse(SubscriptionFetcher.shouldSendDeviceInfo(initial, URL("https://subs.example.com:8443/config")))
+        assertFalse(SubscriptionFetcher.shouldSendDeviceInfo(initial, URL("http://subs.example.com/config")))
     }
 }

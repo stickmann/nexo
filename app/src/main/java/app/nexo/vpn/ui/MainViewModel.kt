@@ -225,7 +225,7 @@ class MainViewModel(
 
             val settings = Store.state.value.settings
             val r = SubscriptionFetcher.fetch(
-                getApplication(), current!!.url, current.id, settings.userAgent, settings.sendDeviceInfo
+                getApplication(), current!!.url, current.id, settings.userAgent
             )
             var applied = false
             Store.update { st ->
@@ -267,21 +267,7 @@ class MainViewModel(
     }
 
     private fun showUpdateError(sub: Subscription, e: Exception) {
-        val text = "Ошибка обновления «${sub.name}»: ${e.message}"
-        if (SubscriptionFetcher.mayNeedDeviceInfo(e, Store.state.value.settings.sendDeviceInfo)) {
-            _messages.tryEmit(
-                UiMessage(
-                    text = "$text. Возможно, провайдер требует данные устройства (HWID).",
-                    actionLabel = "Передать и повторить",
-                    action = {
-                        updateSettings { it.copy(sendDeviceInfo = true) }
-                        updateSubscription(sub.id)
-                    },
-                )
-            )
-        } else {
-            toast(text)
-        }
+        toast("Ошибка обновления «${sub.name}»: ${e.message}")
     }
 
     fun deleteSubscription(id: String) {
