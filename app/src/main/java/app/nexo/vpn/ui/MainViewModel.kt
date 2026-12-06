@@ -12,6 +12,7 @@ import app.nexo.vpn.data.Store
 import app.nexo.vpn.data.Subscription
 import app.nexo.vpn.data.SubscriptionFetcher
 import app.nexo.vpn.data.SubscriptionUpdatePolicy
+import app.nexo.vpn.data.effectiveUserAgent
 import app.nexo.vpn.BuildConfig
 import app.nexo.vpn.update.AppRelease
 import app.nexo.vpn.update.Updater
@@ -225,7 +226,7 @@ class MainViewModel(
 
             val settings = Store.state.value.settings
             val r = SubscriptionFetcher.fetch(
-                getApplication(), current!!.url, current.id, settings.userAgent
+                getApplication(), current!!.url, current.id, settings.effectiveUserAgent
             )
             var applied = false
             Store.update { st ->

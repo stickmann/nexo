@@ -123,7 +123,7 @@ object SubscriptionFetcher {
             conn.connectTimeout = 15_000
             conn.readTimeout = 20_000
             conn.instanceFollowRedirects = false
-            conn.setRequestProperty("User-Agent", userAgent.ifBlank { "NexoVPN/${BuildConfig.VERSION_NAME}" })
+            conn.setRequestProperty("User-Agent", userAgent.ifBlank { defaultUserAgent() })
             conn.setRequestProperty("Accept", "*/*")
 
             // Данные устройства (HWID для лимита устройств у провайдера) передаются всегда,

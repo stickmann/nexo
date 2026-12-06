@@ -33,6 +33,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.nexo.vpn.BuildConfig
+import app.nexo.vpn.data.defaultUserAgent
+import app.nexo.vpn.data.effectiveUserAgent
 import app.nexo.vpn.core.Geo
 import app.nexo.vpn.data.PerAppMode
 import app.nexo.vpn.data.RoutingMode
@@ -110,10 +112,13 @@ fun SettingsScreen(vm: MainViewModel, openAppPicker: () -> Unit, modifier: Modif
             }
             ListItem(
                 headlineContent = { Text("User-Agent") },
-                supportingContent = { Text(s.userAgent) },
+                supportingContent = { Text(s.effectiveUserAgent) },
                 colors = itemColors,
                 modifier = Modifier.clickable {
-                    edit = EditField("User-Agent для подписок", s.userAgent) { v -> vm.updateSettings { it.copy(userAgent = v) } }
+                    edit = EditField("User-Agent (пусто — по умолчанию)", s.effectiveUserAgent) { v ->
+                        // Значение по умолчанию не сохраняем: тогда номер версии обновляется вместе с приложением
+                        vm.updateSettings { it.copy(userAgent = if (v == defaultUserAgent()) "" else v) }
+                    }
                 },
             )
 
