@@ -169,9 +169,9 @@ class NexoVpnService : VpnService() {
             .addAddress("10.10.14.1", 30)
             .addRoute("0.0.0.0", 0)
             .addDnsServer("1.1.1.1")
-        if (settings.ipv6) {
-            b.addAddress("fd66:6e78::1", 126).addRoute("::", 0)
-        }
+        // Always capture IPv6. When IPv6 is disabled, Xray explicitly blackholes it;
+        // omitting the route here would let Android send IPv6 outside the VPN.
+        b.addAddress("fd66:6e78::1", 126).addRoute("::", 0)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) b.setMetered(false)
         b.setConfigureIntent(
             PendingIntent.getActivity(
