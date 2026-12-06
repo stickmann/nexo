@@ -81,7 +81,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun update(sub: Subscription, silent: Boolean) {
         updating.value = true
         try {
-            val r = SubscriptionFetcher.fetch(getApplication(), sub.url, sub.id, Store.state.value.settings.userAgent, Store.state.value.settings.sendDeviceInfo)
+            val settings = Store.state.value.settings
+            val r = SubscriptionFetcher.fetch(getApplication(), sub.url, sub.id, settings.userAgent, settings.sendDeviceInfo)
             Store.update { st ->
                 val old = st.selected
                 // сохраняем выбор, если сервер с тем же именем остался в подписке
