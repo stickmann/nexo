@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.net.VpnService
+import androidx.appcompat.app.AlertDialog
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -57,6 +58,18 @@ class MainActivity : ComponentActivity() {
         if (prepare != null) vpnPermission.launch(prepare) else NexoVpnService.start(this)
     }
 
+    private fun confirmImport(raw: String) {
+        val text = raw.trim()
+        if (text.isEmpty()) return
+        val preview = text.replace(Regex("\\s+"), " ").take(180)
+        AlertDialog.Builder(this)
+            .setTitle("Импортировать данные?")
+            .setMessage("Nexo получит данные из внешней ссылки. Если это подписка, приложение подключится к указанному серверу только после вашего подтверждения.\\n\\n$preview")
+            .setNegativeButton("Отмена", null)
+            .setPositiveButton("Импортировать") { _, _ -> vm.importText(text) }
+            .show()
+    }
+
     private fun handleIntent(intent: Intent?) {
         when (intent?.action) {
             Intent.ACTION_VIEW -> {
@@ -65,10 +78,10 @@ class MainActivity : ComponentActivity() {
                     // nexo://add/<ссылка>  или  nexo://<ссылка>
                     val payload = intent.dataString.orEmpty().substringAfter("://").removePrefix("add/")
                     val decoded = if (payload.contains("://")) payload else Uri.decode(payload)
-                    vm.importText(decoded)
+                    confirmImport(decoded)
                 }
             }
-            Intent.ACTION_SEND -> intent.getStringExtra(Intent.EXTRA_TEXT)?.let(vm::importText)
+            Intent.ACTION_SEND -> intent.getStringExtra(Intent.EXTRA_TEXT)?.let(::confirmImport)
         }
     }
 }
