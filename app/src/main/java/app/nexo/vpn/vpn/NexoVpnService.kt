@@ -177,9 +177,12 @@ class NexoVpnService : VpnService() {
             .addAddress("10.10.14.1", 30)
             .addRoute("0.0.0.0", 0)
             .addDnsServer("1.1.1.1")
-        // Always capture IPv6. When IPv6 is disabled, Xray explicitly blackholes it;
-        // omitting the route here would let Android send IPv6 outside the VPN.
-        b.addAddress("fd66:6e78::1", 126).addRoute("::", 0)
+        // IPv6 объявляется в VPN только если он включён. Если нет, Android сам блокирует
+        // IPv6 для приложений внутри VPN (без allowFamily трафик семейства без адресов не уходит
+        // мимо туннеля), и приложения сразу переходят на IPv4. Если же объявить IPv6 и
+        // отбрасывать его в ядре, браузеры с собственным DNS (Chrome, DoH) выбирают IPv6 и
+        // получают обрыв: ERR_CONNECTION_CLOSED / ERR_QUIC_PROTOCOL_ERROR.
+        if (settings.ipv6) b.addAddress("fd66:6e78::1", 126).addRoute("::", 0)
         b.setMetered(false)
         b.setConfigureIntent(
             PendingIntent.getActivity(
