@@ -22,6 +22,7 @@ import app.nexo.vpn.core.Geo
 import app.nexo.vpn.core.XrayConfigBuilder
 import app.nexo.vpn.data.AppSettings
 import app.nexo.vpn.data.PerAppMode
+import app.nexo.vpn.data.PerAppPolicy
 import app.nexo.vpn.data.Store
 import app.nexo.vpn.ui.MainActivity
 import kotlinx.coroutines.CoroutineScope
@@ -188,10 +189,20 @@ class NexoVpnService : VpnService() {
                 }
             }
             PerAppMode.PROXY_ONLY -> {
-                val pkgs = settings.perAppPackages.filter { it != packageName }
-                if (pkgs.isEmpty()) b.addDisallowedApplication(packageName)
+                val pkgs = PerAppPolicy.requireProxyOnlyPackages(settings.perAppPackages, packageName)
+                var added = 0
                 pkgs.forEach { pkg ->
-                    try { b.addAllowedApplication(pkg) } catch (_: PackageManager.NameNotFoundException) {}
+                    try {
+                        b.addAllowedApplication(pkg)
+                        added++
+                    } catch (_: PackageManager.NameNotFoundException) {
+                        Log.w(TAG, "Ignoring unavailable allowlisted package: $pkg")
+                    }
+                }
+                // If every saved package was uninstalled, do not let an empty Android
+                // allowlist silently fall back to routing all applications through VPN.
+                check(added > 0) {
+                    "Ни одно выбранное приложение не установлено. Обновите список приложений."
                 }
             }
         }
