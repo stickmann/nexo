@@ -60,5 +60,8 @@ class SubscriptionE2ETest {
         compose.onNodeWithText("Главная").performClick()
         compose.onNodeWithText("Nexo E2E").assertIsDisplayed()
         compose.onNodeWithText("Трафик: 3.0 ГБ из 10.0 ГБ").assertIsDisplayed()
+        // Кнопка продления из заголовка profile-web-page-url
+        assertEquals("https://example.com/renew", sub.webPageUrl.ifBlank { Store.state.value.subscriptions.single().webPageUrl })
+        compose.onNodeWithText("Продлить подписку").assertIsDisplayed()
     }
 }
