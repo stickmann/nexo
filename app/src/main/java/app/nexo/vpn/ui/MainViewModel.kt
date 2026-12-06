@@ -2,6 +2,7 @@ package app.nexo.vpn.ui
 
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import app.nexo.vpn.core.XrayConfigBuilder
 import app.nexo.vpn.data.AppSettings
@@ -10,24 +11,82 @@ import app.nexo.vpn.data.ServerProfile
 import app.nexo.vpn.data.Store
 import app.nexo.vpn.data.Subscription
 import app.nexo.vpn.data.SubscriptionFetcher
+import app.nexo.vpn.data.SubscriptionUpdatePolicy
+import app.nexo.vpn.BuildConfig
+import app.nexo.vpn.update.AppRelease
+import app.nexo.vpn.update.Updater
 import app.nexo.vpn.vpn.NexoVpnService
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 import libv2ray.Libv2ray
 
-class MainViewModel(app: Application) : AndroidViewModel(app) {
+/** Состояние обновления приложения. */
+sealed interface UpdateState {
+    data object Idle : UpdateState
+    data object Checking : UpdateState
+    data class Available(val release: AppRelease) : UpdateState
+    data class Downloading(val release: AppRelease, val progress: Float) : UpdateState
+}
 
-    private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 8)
-    val messages: SharedFlow<String> = _messages.asSharedFlow()
+/** Сообщение внизу экрана; при наличии action показывается кнопка. */
+data class UiMessage(
+    val text: String,
+    val actionLabel: String? = null,
+    val action: (() -> Unit)? = null,
+)
+
+class MainViewModel(
+    app: Application,
+    private val savedState: SavedStateHandle,
+) : AndroidViewModel(app) {
+
+    private val _messages = MutableSharedFlow<UiMessage>(extraBufferCapacity = 8)
+    val messages: SharedFlow<UiMessage> = _messages.asSharedFlow()
+
+    /**
+     * Данные из внешней ссылки (deep link / «Поделиться»), ждущие подтверждения пользователя.
+     * Хранятся в SavedStateHandle: диалог переживает поворот экрана и пересоздание процесса.
+     */
+    val pendingImport: StateFlow<String?> = savedState.getStateFlow(KEY_PENDING_IMPORT, null)
+
+    fun requestImport(raw: String) {
+        val text = raw.trim()
+        if (text.isNotEmpty()) savedState[KEY_PENDING_IMPORT] = text
+    }
+
+    fun confirmImport() {
+        val text = pendingImport.value ?: return
+        savedState[KEY_PENDING_IMPORT] = null
+        importText(text)
+    }
+
+    fun cancelImport() {
+        savedState[KEY_PENDING_IMPORT] = null
+    }
 
     val updating = MutableStateFlow(false)
+
+    /** Обновление приложения (объявлено до init: там запускается автопроверка). */
+    val appUpdate = MutableStateFlow<UpdateState>(UpdateState.Idle)
+    private var downloadJob: Job? = null
+
+
+    // A refresh for one subscription must not overlap another refresh for the same ID.
+    private val subscriptionLocks = ConcurrentHashMap<String, Mutex>()
+    private val activeSubscriptionUpdates = AtomicInteger(0)
 
     init {
         val s = Store.state.value
@@ -39,9 +98,75 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
             if (due.isNotEmpty()) viewModelScope.launch { due.forEach { update(it, silent = true) } }
         }
+        if (s.settings.checkAppUpdates && System.currentTimeMillis() - s.lastAppUpdateCheck > 12 * 3_600_000L) {
+            checkAppUpdate(manual = false)
+        }
     }
 
-    private fun toast(msg: String) { _messages.tryEmit(msg) }
+    private fun toast(msg: String) { _messages.tryEmit(UiMessage(msg)) }
+
+    // ---- Обновление приложения ----
+
+    /** manual = true — по кнопке в настройках: сообщаем и об отсутствии обновлений, и об ошибках. */
+    fun checkAppUpdate(manual: Boolean) {
+        if (!BuildConfig.UPDATES_ENABLED) {
+            if (manual) toast("Обновления доступны только в релизной сборке")
+            return
+        }
+        if (appUpdate.value != UpdateState.Idle) return
+        appUpdate.value = UpdateState.Checking
+        viewModelScope.launch {
+            try {
+                val release = Updater.check()
+                Store.update { it.copy(lastAppUpdateCheck = System.currentTimeMillis()) }
+                appUpdate.value = if (release != null) UpdateState.Available(release) else UpdateState.Idle
+                if (release == null && manual) toast("Установлена последняя версия ${BuildConfig.VERSION_NAME}")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                appUpdate.value = UpdateState.Idle
+                if (manual) toast("Не удалось проверить обновления: ${e.message}")
+            }
+        }
+    }
+
+    fun startAppUpdate() {
+        val release = (appUpdate.value as? UpdateState.Available)?.release ?: return
+        val ctx = getApplication<Application>()
+        if (!Updater.canInstall(ctx)) {
+            _messages.tryEmit(
+                UiMessage(
+                    "Разрешите Nexo устанавливать приложения, затем нажмите «Обновить» ещё раз",
+                    actionLabel = "Разрешить",
+                    action = { Updater.openInstallPermission(ctx) },
+                )
+            )
+            return
+        }
+        appUpdate.value = UpdateState.Downloading(release, 0f)
+        downloadJob = viewModelScope.launch {
+            try {
+                val apk = Updater.download(ctx, release) { p ->
+                    appUpdate.value = UpdateState.Downloading(release, p)
+                }
+                appUpdate.value = UpdateState.Available(release)
+                Updater.install(ctx, apk)
+            } catch (e: CancellationException) {
+                appUpdate.value = UpdateState.Available(release)
+                throw e
+            } catch (e: Exception) {
+                appUpdate.value = UpdateState.Available(release)
+                toast("Не удалось загрузить обновление: ${e.message}")
+            }
+        }
+    }
+
+    fun cancelAppUpdateDownload() { downloadJob?.cancel() }
+
+    fun dismissAppUpdate() {
+        downloadJob?.cancel()
+        appUpdate.value = UpdateState.Idle
+    }
 
     /** Вставка из буфера, deep link, QR: ссылка на подписку или ссылки серверов. */
     fun importText(raw: String) {
@@ -62,6 +187,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun addSubscription(url: String, name: String = "") {
         val trimmed = url.trim()
         if (Store.state.value.subscriptions.any { it.url == trimmed }) return toast("Подписка уже добавлена")
+        if (!SubscriptionFetcher.isSupportedUrl(trimmed)) {
+            return toast(
+                if (trimmed.startsWith("http://", ignoreCase = true)) "Подписки по HTTP не поддерживаются: нужен адрес https://"
+                else "Неверный адрес подписки"
+            )
+        }
         val sub = Subscription(name = name.ifBlank { SubscriptionFetcher.defaultName(trimmed) }, url = trimmed)
         Store.update { it.copy(subscriptions = it.subscriptions + sub) }
         viewModelScope.launch { update(sub, silent = false) }
@@ -79,12 +210,31 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private suspend fun update(sub: Subscription, silent: Boolean) {
-        updating.value = true
+        val lock = subscriptionLocks.getOrPut(sub.id) { Mutex() }
+        // Skip duplicate refreshes instead of queuing stale requests behind an in-flight one.
+        if (!lock.tryLock()) {
+            // Обновление уже идёт (например, автообновление при запуске): сообщаем, а не молчим
+            if (!silent) toast("«${sub.name}» уже обновляется")
+            return
+        }
+        updating.value = activeSubscriptionUpdates.incrementAndGet() > 0
         try {
-            val r = SubscriptionFetcher.fetch(getApplication(), sub.url, sub.id, Store.state.value.settings.userAgent)
+            // The subscription may have been deleted or edited before this coroutine started.
+            val current = Store.state.value.subscriptions.firstOrNull { it.id == sub.id }
+            if (!SubscriptionUpdatePolicy.canApply(current, sub)) return
+
+            val settings = Store.state.value.settings
+            val r = SubscriptionFetcher.fetch(
+                getApplication(), current!!.url, current.id, settings.userAgent, settings.sendDeviceInfo
+            )
+            var applied = false
             Store.update { st ->
+                val active = st.subscriptions.firstOrNull { it.id == sub.id }
+                // A delete or URL change while the network request was running invalidates its result.
+                if (!SubscriptionUpdatePolicy.canApply(active, current)) return@update st
+
+                applied = true
                 val old = st.selected
-                // сохраняем выбор, если сервер с тем же именем остался в подписке
                 val newSelected = when {
                     old == null -> r.servers.first().id
                     old.subId == sub.id -> (r.servers.firstOrNull { it.remark == old.remark } ?: r.servers.first()).id
@@ -104,11 +254,33 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     selectedId = newSelected,
                 )
             }
-            if (!silent) toast("«${r.title ?: sub.name}»: ${r.servers.size} серверов")
+            if (applied && !silent) toast("«${r.title ?: current.name}»: ${r.servers.size} серверов")
+        } catch (e: CancellationException) {
+            // Отмена (например, закрытие экрана) — не ошибка: не показываем сообщение и не глотаем её
+            throw e
         } catch (e: Exception) {
-            if (!silent) toast("Ошибка обновления «${sub.name}»: ${e.message}")
+            if (!silent) showUpdateError(sub, e)
         } finally {
-            updating.value = false
+            updating.value = activeSubscriptionUpdates.decrementAndGet() > 0
+            lock.unlock()
+        }
+    }
+
+    private fun showUpdateError(sub: Subscription, e: Exception) {
+        val text = "Ошибка обновления «${sub.name}»: ${e.message}"
+        if (SubscriptionFetcher.mayNeedDeviceInfo(e, Store.state.value.settings.sendDeviceInfo)) {
+            _messages.tryEmit(
+                UiMessage(
+                    text = "$text. Возможно, провайдер требует данные устройства (HWID).",
+                    actionLabel = "Передать и повторить",
+                    action = {
+                        updateSettings { it.copy(sendDeviceInfo = true) }
+                        updateSubscription(sub.id)
+                    },
+                )
+            )
+        } else {
+            toast(text)
         }
     }
 
@@ -172,5 +344,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             .sortedBy { it.label.lowercase() }
     }
 }
+
+private const val KEY_PENDING_IMPORT = "pending_import"
 
 data class AppInfo(val packageName: String, val label: String, val system: Boolean)

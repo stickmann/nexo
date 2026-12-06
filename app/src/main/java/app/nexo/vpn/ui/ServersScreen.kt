@@ -65,6 +65,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.nexo.vpn.data.ServerProfile
 import app.nexo.vpn.data.Store
+import app.nexo.vpn.data.SubscriptionFetcher
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 
@@ -297,7 +298,7 @@ private fun EmptyState(onPaste: () -> Unit, onAddSub: () -> Unit, onScan: () -> 
 private fun AddSubscriptionDialog(onDismiss: () -> Unit, onAdd: (String, String) -> Unit) {
     var url by remember { mutableStateOf("") }
     var name by remember { mutableStateOf("") }
-    val valid = url.trim().startsWith("http://") || url.trim().startsWith("https://")
+    val valid = SubscriptionFetcher.isSupportedUrl(url)
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Новая подписка") },

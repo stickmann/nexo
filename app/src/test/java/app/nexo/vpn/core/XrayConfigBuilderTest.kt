@@ -149,7 +149,9 @@ class XrayConfigBuilderTest {
         fun ipRules(c: JSONObject) = rules(c).filter { it.has("ip") }.flatMap { it.getJSONArray("ip").strings() }
 
         val global = config(p, settings.copy(routing = RoutingMode.GLOBAL))
-        assertTrue(ipRules(global).isEmpty())
+        // Global routing has no regional bypass rules, but IPv6 is still explicitly
+        // blackholed when disabled so it cannot escape the VPN tunnel.
+        assertEquals(listOf("::/0"), ipRules(global))
 
         val lan = config(p, settings.copy(routing = RoutingMode.BYPASS_LAN))
         assertTrue("10.0.0.0/8" in ipRules(lan))
@@ -165,6 +167,24 @@ class XrayConfigBuilderTest {
         val ruNoGeo = config(p, settings.copy(routing = RoutingMode.BYPASS_RU), geo = false)
         assertFalse("geoip:ru" in ipRules(ruNoGeo))
         assertTrue("10.0.0.0/8" in ipRules(ruNoGeo))
+    }
+
+    @Test
+    fun ipv6IsBlockedWhenDisabledAndAllowedWhenEnabled() {
+        val p = profile(reality)
+        val disabled = config(p, settings.copy(ipv6 = false, routing = RoutingMode.GLOBAL))
+        val disabledRules = rules(disabled)
+        val ipv6Block = disabledRules.firstOrNull {
+            it.has("ip") && "::/0" in it.getJSONArray("ip").strings()
+        }
+        assertEquals("block", ipv6Block?.getString("outboundTag"))
+        assertEquals("UseIPv4", disabled.getJSONObject("dns").getString("queryStrategy"))
+
+        val enabled = config(p, settings.copy(ipv6 = true, routing = RoutingMode.GLOBAL))
+        assertTrue(rules(enabled).none {
+            it.has("ip") && "::/0" in it.getJSONArray("ip").strings() && it.optString("outboundTag") == "block"
+        })
+        assertEquals("UseIP", enabled.getJSONObject("dns").getString("queryStrategy"))
     }
 
     @Test

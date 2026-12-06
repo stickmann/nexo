@@ -108,6 +108,11 @@ fun SettingsScreen(vm: MainViewModel, openAppPicker: () -> Unit, modifier: Modif
             SwitchItem("Автообновление", "Обновлять подписки при запуске по интервалу провайдера", s.autoUpdateSubs) { v ->
                 vm.updateSettings { it.copy(autoUpdateSubs = v) }
             }
+            SwitchItem(
+                "Передавать данные устройства",
+                "Передавать Android ID и модель провайдеру подписки; выключено по умолчанию",
+                s.sendDeviceInfo,
+            ) { v -> vm.updateSettings { it.copy(sendDeviceInfo = v) } }
             ListItem(
                 headlineContent = { Text("User-Agent") },
                 supportingContent = { Text(s.userAgent) },
@@ -119,12 +124,33 @@ fun SettingsScreen(vm: MainViewModel, openAppPicker: () -> Unit, modifier: Modif
 
             Section("О приложении")
             ListItem(
-                headlineContent = { Text("Nexo VPN ${BuildConfig.VERSION_NAME}") },
+                headlineContent = { Text("Nexo ${BuildConfig.VERSION_NAME}") },
                 supportingContent = { Text(remember { vm.coreVersion() }) },
                 colors = itemColors,
             )
+            val appUpdate by vm.appUpdate.collectAsStateWithLifecycle()
+            ListItem(
+                headlineContent = { Text("Проверить обновления") },
+                supportingContent = {
+                    Text(
+                        when (appUpdate) {
+                            UpdateState.Checking -> "Проверка…"
+                            is UpdateState.Available -> "Доступна версия ${(appUpdate as UpdateState.Available).release.version}"
+                            is UpdateState.Downloading -> "Загрузка обновления…"
+                            else -> "Новые версии загружаются с GitHub"
+                        }
+                    )
+                },
+                colors = itemColors,
+                modifier = Modifier.clickable {
+                    if (appUpdate is UpdateState.Available) vm.startAppUpdate() else vm.checkAppUpdate(manual = true)
+                },
+            )
+            SwitchItem("Проверять при запуске", "Сообщать о новой версии приложения", s.checkAppUpdates) { v ->
+                vm.updateSettings { it.copy(checkAppUpdates = v) }
+            }
             Text(
-                "Изменения настроек применяются при следующем подключении.",
+                "Настройки применяются при следующем подключении или обновлении подписки.",
                 color = Muted, fontSize = 12.sp, modifier = Modifier.padding(16.dp),
             )
         }

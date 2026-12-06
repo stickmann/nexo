@@ -96,8 +96,12 @@ data class AppSettings(
     val perAppPackages: Set<String> = emptySet(),
     val pingUrl: String = "https://www.gstatic.com/generate_204",
     val userAgent: String = "NexoVPN/1.0",
+    /** Разрешить передачу Android ID и модели устройства провайдерам подписок. */
+    val sendDeviceInfo: Boolean = false,
     /** уровень журнала ядра: none, error, warning, info, debug */
     val logLevel: String = "warning",
+    /** Проверять новые версии приложения при запуске (не чаще раза в 12 часов). */
+    val checkAppUpdates: Boolean = true,
 )
 
 @Serializable
@@ -106,7 +110,31 @@ data class AppState(
     val subscriptions: List<Subscription> = emptyList(),
     val settings: AppSettings = AppSettings(),
     val selectedId: String? = null,
+    /** Время последней проверки обновлений приложения, мс. */
+    val lastAppUpdateCheck: Long = 0,
 ) {
     val selected: ServerProfile?
         get() = servers.firstOrNull { it.id == selectedId } ?: servers.firstOrNull()
+}
+
+
+/** Prevents stale subscription responses from resurrecting deleted or edited subscriptions. */
+object SubscriptionUpdatePolicy {
+    fun canApply(current: Subscription?, requested: Subscription): Boolean =
+        current != null && current.id == requested.id && current.url == requested.url
+}
+
+/** Policy helpers for per-application VPN routing. */
+object PerAppPolicy {
+    /**
+     * Android's VpnService.Builder treats an absent allowlist as "all applications".
+     * Reject an empty effective allowlist rather than accidentally widening the VPN scope.
+     */
+    fun requireProxyOnlyPackages(packages: Set<String>, ownPackage: String): List<String> {
+        val selected = packages.filter { it.isNotBlank() && it != ownPackage }.distinct()
+        require(selected.isNotEmpty()) {
+            "Выберите хотя бы одно приложение для режима «Только выбранные через VPN»"
+        }
+        return selected
+    }
 }

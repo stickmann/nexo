@@ -1,3 +1,10 @@
+// Ключ подписи release-сборки берётся из переменных окружения (в CI — из секретов GitHub)
+// или из ~/.gradle/gradle.properties. В репозитории ключ не хранится.
+fun signingValue(env: String, prop: String): String? =
+    System.getenv(env)?.takeIf { it.isNotBlank() } ?: (project.findProperty(prop) as String?)?.takeIf { it.isNotBlank() }
+
+val releaseKeystore = signingValue("NEXO_KEYSTORE_FILE", "nexo.keystore.file")
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -11,10 +18,11 @@ android {
 
     defaultConfig {
         applicationId = "app.nexo.vpn"
-        minSdk = 24
+        minSdk = 29 // Android 10+
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        // Версию задаёт workflow релиза по тегу vX.Y.Z; локальные и CI-сборки — 1.0.0
+        versionCode = System.getenv("NEXO_VERSION_CODE")?.toIntOrNull() ?: 1
+        versionName = System.getenv("NEXO_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "1.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Скриншоты упавших тестов сохраняются через TestStorage и забираются в build/outputs
@@ -35,11 +43,41 @@ android {
         }
     }
 
+    signingConfigs {
+        if (releaseKeystore != null) {
+            create("release") {
+                storeFile = file(releaseKeystore)
+                storePassword = signingValue("NEXO_KEYSTORE_PASSWORD", "nexo.keystore.password")
+                keyAlias = signingValue("NEXO_KEY_ALIAS", "nexo.key.alias")
+                keyPassword = signingValue("NEXO_KEY_PASSWORD", "nexo.key.password")
+            }
+        }
+    }
+
     buildTypes {
+        debug {
+            // Отладочная сборка (и тесты в CI) может загружать подписки по HTTP — тестовый сервер без TLS
+            buildConfigField("boolean", "ALLOW_CLEARTEXT_SUBSCRIPTIONS", "true")
+            // Debug подписан другим ключом: обновление из релиза поверх него всё равно не встанет
+            buildConfigField("boolean", "UPDATES_ENABLED", "false")
+        }
         release {
-            isMinifyEnabled = false
-            // Для своего релиза замените на собственный keystore.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            buildConfigField("boolean", "ALLOW_CLEARTEXT_SUBSCRIPTIONS", "false")
+            buildConfigField("boolean", "UPDATES_ENABLED", "true")
+            // Без ключа release-APK собирается неподписанным (app-*-release-unsigned.apk).
+            // Отладочный ключ для релиза больше не используется.
+            signingConfig = signingConfigs.findByName("release")
+        }
+        // Проверка R8 в CI: та же минифицированная сборка, что и release, но с отладочной подписью,
+        // чтобы её можно было установить на эмулятор. Не для распространения.
+        create("r8check") {
+            initWith(getByName("release"))
             signingConfig = signingConfigs.getByName("debug")
+            buildConfigField("boolean", "UPDATES_ENABLED", "false")
+            matchingFallbacks += listOf("release")
         }
     }
 

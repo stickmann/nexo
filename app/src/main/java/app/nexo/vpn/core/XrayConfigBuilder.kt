@@ -62,6 +62,11 @@ object XrayConfigBuilder {
                 JSONObject().put("type", "field").put("inboundTag", arr("tun"))
                     .put("port", "53").put("network", "udp").put("outboundTag", "dns-out")
             )
+        // IPv6 is routed into the TUN in all modes. If the user disabled IPv6,
+        // drop it here rather than allowing the OS to send it outside the VPN.
+        if (!s.ipv6) {
+            rules.put(JSONObject().put("type", "field").put("ip", arr("::/0")).put("outboundTag", "block"))
+        }
         if (routing != RoutingMode.GLOBAL) {
             rules.put(JSONObject().put("type", "field").put("ip", JSONArray(privateCidrs)).put("outboundTag", "direct"))
         }

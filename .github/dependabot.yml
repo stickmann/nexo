@@ -1,0 +1,11 @@
+# Обновления закреплённых по SHA действий GitHub Actions и зависимостей Gradle приходят как PR
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: gradle
+    directory: /
+    schedule:
+      interval: weekly

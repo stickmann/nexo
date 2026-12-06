@@ -35,12 +35,12 @@ class MainActivity : ComponentActivity() {
         ) {
             notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
-        if (savedInstanceState == null) handleIntent(intent)
         setContent {
             NexoTheme {
                 AppRoot(vm = vm, onToggleVpn = ::toggleVpn)
             }
         }
+        if (savedInstanceState == null) handleIntent(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -65,10 +65,10 @@ class MainActivity : ComponentActivity() {
                     // nexo://add/<ссылка>  или  nexo://<ссылка>
                     val payload = intent.dataString.orEmpty().substringAfter("://").removePrefix("add/")
                     val decoded = if (payload.contains("://")) payload else Uri.decode(payload)
-                    vm.importText(decoded)
+                    vm.requestImport(decoded)
                 }
             }
-            Intent.ACTION_SEND -> intent.getStringExtra(Intent.EXTRA_TEXT)?.let(vm::importText)
+            Intent.ACTION_SEND -> intent.getStringExtra(Intent.EXTRA_TEXT)?.let(vm::requestImport)
         }
     }
 }

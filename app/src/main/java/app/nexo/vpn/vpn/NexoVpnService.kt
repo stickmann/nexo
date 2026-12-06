@@ -22,6 +22,7 @@ import app.nexo.vpn.core.Geo
 import app.nexo.vpn.core.XrayConfigBuilder
 import app.nexo.vpn.data.AppSettings
 import app.nexo.vpn.data.PerAppMode
+import app.nexo.vpn.data.PerAppPolicy
 import app.nexo.vpn.data.Store
 import app.nexo.vpn.ui.MainActivity
 import kotlinx.coroutines.CoroutineScope
@@ -35,6 +36,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import libv2ray.CoreCallbackHandler
@@ -96,6 +98,7 @@ class NexoVpnService : VpnService() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val lock = Mutex()
+    @Volatile private var destroyed = false
     private var tun: ParcelFileDescriptor? = null
     private var controller: CoreController? = null
     private var trafficJob: Job? = null
@@ -120,6 +123,7 @@ class NexoVpnService : VpnService() {
     }
 
     private fun startVpn() {
+        if (destroyed) return
         val profile = Store.selected
         startForegroundCompat(buildNotification(profile?.remark ?: "", connecting = true))
         if (profile == null) {
@@ -130,13 +134,17 @@ class NexoVpnService : VpnService() {
         _status.value = VpnStatus.Connecting
         scope.launch {
             lock.withLock {
+                if (destroyed) return@withLock
                 try {
                     teardown()
                     val settings = Store.state.value.settings
                     val pfd = establishTun(settings, profile.remark)
                         ?: throw IllegalStateException("Нет разрешения на VPN")
                     tun = pfd
-                    val config = XrayConfigBuilder.build(profile, settings, Geo.available(this@NexoVpnService))
+                    // Geo.prepare() is asynchronous; wait for a complete, verified install before
+                    // building a geoip-based routing config.
+                    val geoAvailable = Geo.ensurePrepared(this@NexoVpnService)
+                    val config = XrayConfigBuilder.build(profile, settings, geoAvailable)
                     val core = Libv2ray.newCoreController(callback)
                     controller = core
                     core.startLoop(config, pfd.fd)
@@ -169,10 +177,10 @@ class NexoVpnService : VpnService() {
             .addAddress("10.10.14.1", 30)
             .addRoute("0.0.0.0", 0)
             .addDnsServer("1.1.1.1")
-        if (settings.ipv6) {
-            b.addAddress("fd66:6e78::1", 126).addRoute("::", 0)
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) b.setMetered(false)
+        // Always capture IPv6. When IPv6 is disabled, Xray explicitly blackholes it;
+        // omitting the route here would let Android send IPv6 outside the VPN.
+        b.addAddress("fd66:6e78::1", 126).addRoute("::", 0)
+        b.setMetered(false)
         b.setConfigureIntent(
             PendingIntent.getActivity(
                 this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
@@ -188,10 +196,20 @@ class NexoVpnService : VpnService() {
                 }
             }
             PerAppMode.PROXY_ONLY -> {
-                val pkgs = settings.perAppPackages.filter { it != packageName }
-                if (pkgs.isEmpty()) b.addDisallowedApplication(packageName)
+                val pkgs = PerAppPolicy.requireProxyOnlyPackages(settings.perAppPackages, packageName)
+                var added = 0
                 pkgs.forEach { pkg ->
-                    try { b.addAllowedApplication(pkg) } catch (_: PackageManager.NameNotFoundException) {}
+                    try {
+                        b.addAllowedApplication(pkg)
+                        added++
+                    } catch (_: PackageManager.NameNotFoundException) {
+                        Log.w(TAG, "Ignoring unavailable allowlisted package: $pkg")
+                    }
+                }
+                // If every saved package was uninstalled, do not let an empty Android
+                // allowlist silently fall back to routing all applications through VPN.
+                check(added > 0) {
+                    "Ни одно выбранное приложение не установлено. Обновите список приложений."
                 }
             }
         }
@@ -229,10 +247,14 @@ class NexoVpnService : VpnService() {
 
     private fun stopVpn() {
         scope.launch {
-            lock.withLock { teardown() }
-            _status.value = VpnStatus.Idle
-            ServiceCompat.stopForeground(this@NexoVpnService, ServiceCompat.STOP_FOREGROUND_REMOVE)
-            stopSelf()
+            lock.withLock {
+                teardown()
+                if (!destroyed) {
+                    _status.value = VpnStatus.Idle
+                    ServiceCompat.stopForeground(this@NexoVpnService, ServiceCompat.STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                }
+            }
         }
     }
 
@@ -241,7 +263,12 @@ class NexoVpnService : VpnService() {
     }
 
     override fun onDestroy() {
-        teardown()
+        // Prevent queued starts from acquiring the lock after destruction begins.
+        // Wait for any in-flight start/stop transition before releasing native core and TUN.
+        destroyed = true
+        runBlocking(Dispatchers.IO) {
+            lock.withLock { teardown() }
+        }
         if (_status.value !is VpnStatus.Error) _status.value = VpnStatus.Idle
         scope.cancel()
         super.onDestroy()
@@ -260,10 +287,8 @@ class NexoVpnService : VpnService() {
     }
 
     private fun createChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val ch = NotificationChannel(CHANNEL, "VPN", NotificationManager.IMPORTANCE_LOW)
-            getSystemService(NotificationManager::class.java).createNotificationChannel(ch)
-        }
+        val ch = NotificationChannel(CHANNEL, "VPN", NotificationManager.IMPORTANCE_LOW)
+        getSystemService(NotificationManager::class.java).createNotificationChannel(ch)
     }
 
     private fun buildNotification(server: String, connecting: Boolean): Notification {

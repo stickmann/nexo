@@ -1,6 +1,7 @@
 package app.nexo.vpn.data
 
 import android.content.Context
+import android.util.AtomicFile
 import android.util.Log
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -25,9 +26,15 @@ object Store {
 
     fun init(context: Context) {
         file = File(context.filesDir, "state.json")
-        if (file.exists()) {
-            runCatching { _state.value = json.decodeFromString(AppState.serializer(), file.readText()) }
-                .onFailure { Log.e("Nexo", "Cannot read state", it) }
+        val atomic = AtomicFile(file)
+        // The base file may be absent while AtomicFile still has a recoverable .bak.
+        if (file.exists() || File(file.path + ".bak").exists()) {
+            runCatching {
+                _state.value = json.decodeFromString(
+                    AppState.serializer(),
+                    atomic.openRead().bufferedReader().use { it.readText() }
+                )
+            }.onFailure { Log.e("Nexo", "Cannot read state", it) }
         }
     }
 
@@ -43,11 +50,22 @@ object Store {
 
     private fun save() {
         runCatching {
-            val tmp = File(file.parentFile, "state.json.tmp")
-            tmp.writeText(json.encodeToString(AppState.serializer(), _state.value))
-            if (!tmp.renameTo(file)) {
-                file.writeText(tmp.readText()); tmp.delete()
-            }
+            val bytes = json.encodeToString(AppState.serializer(), _state.value).toByteArray(Charsets.UTF_8)
+            writeAtomically(AtomicFile(file), bytes)
         }.onFailure { Log.e("Nexo", "Cannot save state", it) }
+    }
+
+    /** AtomicFile preserves the previous complete state if a write is interrupted. */
+    internal fun writeAtomically(target: AtomicFile, bytes: ByteArray) {
+        var stream: java.io.FileOutputStream? = null
+        try {
+            stream = target.startWrite()
+            stream.write(bytes)
+            target.finishWrite(stream)
+            stream = null
+        } catch (error: Exception) {
+            stream?.let(target::failWrite)
+            throw error
+        }
     }
 }
