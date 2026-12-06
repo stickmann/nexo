@@ -168,6 +168,24 @@ class XrayConfigBuilderTest {
     }
 
     @Test
+    fun ipv6IsBlockedWhenDisabledAndAllowedWhenEnabled() {
+        val p = profile(reality)
+        val disabled = config(p, settings.copy(ipv6 = false, routing = RoutingMode.GLOBAL))
+        val disabledRules = rules(disabled)
+        val ipv6Block = disabledRules.firstOrNull {
+            it.has("ip") && "::/0" in it.getJSONArray("ip").strings()
+        }
+        assertEquals("block", ipv6Block?.getString("outboundTag"))
+        assertEquals("UseIPv4", disabled.getJSONObject("dns").getString("queryStrategy"))
+
+        val enabled = config(p, settings.copy(ipv6 = true, routing = RoutingMode.GLOBAL))
+        assertTrue(rules(enabled).none {
+            it.has("ip") && "::/0" in it.getJSONArray("ip").strings() && it.optString("outboundTag") == "block"
+        })
+        assertEquals("UseIP", enabled.getJSONObject("dns").getString("queryStrategy"))
+    }
+
+    @Test
     fun dnsList() {
         val c = config(profile(reality), settings.copy(dns = "1.1.1.1, 8.8.8.8;9.9.9.9", routing = RoutingMode.GLOBAL))
         assertEquals(listOf("1.1.1.1", "8.8.8.8", "9.9.9.9"), c.getJSONObject("dns").getJSONArray("servers").strings())
