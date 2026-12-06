@@ -53,7 +53,8 @@ cat > "$OUT/server.json" <<JSON
   ],
   "outbounds": [
     { "tag": "direct", "protocol": "freedom" },
-    { "tag": "to-target", "protocol": "freedom", "settings": { "redirect": "127.0.0.1:8000" } }
+    { "tag": "to-target", "protocol": "freedom",
+      "settings": { "redirect": "127.0.0.1:8000", "finalRules": [ { "action": "allow", "ip": [ "127.0.0.1/32" ] } ] } }
   ],
   "routing": { "rules": [ { "type": "field", "ip": [ "198.18.0.1" ], "outboundTag": "to-target" } ] }
 }

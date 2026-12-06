@@ -45,6 +45,14 @@ class XrayConfigBuilderTest {
     }
 
     @Test
+    fun directOutboundAllowsLocalNetworks() {
+        val direct = config(profile(reality)).getJSONArray("outbounds").getJSONObject(1)
+        val rule = direct.getJSONObject("settings").getJSONArray("finalRules").getJSONObject(0)
+        assertEquals("allow", rule.getString("action"))
+        assertTrue("192.168.0.0/16" in rule.getJSONArray("ip").strings())
+    }
+
+    @Test
     fun vlessReality() {
         val c = config(profile(reality))
         val user = proxy(c).getJSONObject("settings").getJSONArray("vnext").getJSONObject(0)

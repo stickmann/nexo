@@ -43,7 +43,17 @@ object XrayConfigBuilder {
 
         val outbounds = JSONArray()
             .put(outbound(p, s))
-            .put(JSONObject().put("tag", "direct").put("protocol", "freedom"))
+            .put(
+                // Xray 26 по умолчанию не пускает freedom к локальным адресам. На устройстве
+                // пользователя это нужно: режим «обход локальных сетей» (роутер, NAS, принтер).
+                JSONObject().put("tag", "direct").put("protocol", "freedom").put(
+                    "settings", JSONObject().put(
+                        "finalRules", JSONArray().put(
+                            JSONObject().put("action", "allow").put("ip", JSONArray(privateCidrs))
+                        )
+                    )
+                )
+            )
             .put(JSONObject().put("tag", "block").put("protocol", "blackhole"))
             .put(JSONObject().put("tag", "dns-out").put("protocol", "dns"))
 

@@ -67,7 +67,12 @@ class VpnE2ETest(@Suppress("unused") private val name: String, private val link:
         val body = retry(5) { httpViaCore() }
         assertTrue("Ответ пришёл не от тестового сервера:\n$body", body.contains(E2E.MARKER))
 
-        // 3. Трафик другого процесса (adb shell) перехватывается TUN-интерфейсом и тоже идёт через прокси
+        // 3. Локальная сеть идёт напрямую, мимо прокси (режим «обход локальных сетей»):
+        //    10.0.2.2:8000 — HTTP-сервер на компьютере с эмулятором
+        val lan = retry(3) { httpViaCore("10.0.2.2", 8000) }
+        assertTrue("Прямой доступ к локальной сети не работает:\n$lan", lan.contains(E2E.MARKER))
+
+        // 4. Трафик другого процесса (adb shell) перехватывается TUN-интерфейсом и тоже идёт через прокси
         tunTrafficFromShell()?.let {
             assertTrue("Трафик через TUN не дошёл до тестового сервера:\n$it", it.contains(E2E.MARKER))
         }
@@ -80,13 +85,13 @@ class VpnE2ETest(@Suppress("unused") private val name: String, private val link:
     }
 
     /** HTTP-запрос через локальный socks-вход ядра (127.0.0.1:10808). */
-    private fun httpViaCore(): String {
+    private fun httpViaCore(host: String = E2E.TARGET_IP, port: Int = 80): String {
         val proxy = Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", 10808))
         Socket(proxy).use { s ->
             s.soTimeout = 10_000
-            s.connect(InetSocketAddress(E2E.TARGET_IP, 80), 10_000)
+            s.connect(InetSocketAddress(host, port), 10_000)
             s.getOutputStream().apply {
-                write("GET / HTTP/1.0\r\nHost: ${E2E.TARGET_IP}\r\n\r\n".toByteArray())
+                write("GET / HTTP/1.0\r\nHost: $host\r\n\r\n".toByteArray())
                 flush()
             }
             return s.getInputStream().bufferedReader().readText()
