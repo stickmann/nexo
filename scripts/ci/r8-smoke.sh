@@ -11,7 +11,7 @@ mkdir -p "$OUT"
 
 # Найти элемент в дереве доступности и нажать на его центр. $1 — регулярка по атрибутам узла.
 tap() {
-  for _ in $(seq 1 20); do
+  for _ in $(seq 1 45); do
     adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 || true
     local node bounds
     node=$(adb exec-out cat /sdcard/ui.xml 2>/dev/null | grep -oE "<node [^>]*$1[^>]*>" | head -1 || true)
@@ -25,6 +25,10 @@ tap() {
   done
   echo "✗ на экране не найден элемент: $1"
   adb exec-out screencap -p > "$OUT/r8-screen.png" || true
+  echo "Тексты на экране:"
+  adb exec-out cat /sdcard/ui.xml 2>/dev/null | grep -oE '(text|content-desc)="[^"]+"' | sort -u | head -40 || true
+  echo "Активность: $(adb shell dumpsys activity activities | grep -m1 -E 'mResumedActivity|topResumedActivity' || true)"
+  adb logcat -d | grep -E "AndroidRuntime|FATAL|app.nexo" | tail -30 || true
   return 1
 }
 

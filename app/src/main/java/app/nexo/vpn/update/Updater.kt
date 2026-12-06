@@ -70,8 +70,10 @@ object Updater {
 
     /** APK под основную архитектуру устройства, иначе универсальный. */
     fun pickAsset(names: List<String>, abis: List<String>): String? {
-        for (abi in abis) names.firstOrNull { it.contains(abi) }?.let { return it }
-        return names.firstOrNull { it.contains("universal") }
+        // Архитектура — отдельная часть имени: «x86» не должно совпасть с «x86_64»
+        fun has(name: String, part: String) = Regex("(^|[-_.])${Regex.escape(part)}([-.]|$)").containsMatchIn(name)
+        for (abi in abis) names.firstOrNull { has(it, abi) }?.let { return it }
+        return names.firstOrNull { has(it, "universal") }
     }
 
     /** Сравнение версий вида 1.2.3 (суффиксы вроде -beta игнорируются). */
