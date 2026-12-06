@@ -159,6 +159,13 @@ class XrayConfigBuilderTest {
 
         val ru = config(p, settings.copy(routing = RoutingMode.BYPASS_RU), geo = true)
         assertTrue("geoip:ru" in ipRules(ru))
+        fun domainRule(c: JSONObject, d: String) = rules(c).first { it.has("domain") && d in it.getJSONArray("domain").strings() }
+        assertEquals("direct", domainRule(ru, "geosite:category-ru").getString("outboundTag"))
+        assertEquals("direct", domainRule(ru, "domain:ru").getString("outboundTag"))
+        // заблокированные в РФ ресурсы идут через VPN, и это правило стоит раньше прямого
+        val blocked = domainRule(ru, "geosite:category-media-ru-blocked")
+        assertEquals("proxy", blocked.getString("outboundTag"))
+        assertTrue(rules(ru).indexOf(blocked) < rules(ru).indexOf(domainRule(ru, "geosite:category-ru")))
         assertEquals("IPIfNonMatch", ru.getJSONObject("routing").getString("domainStrategy"))
         val firstDns = ru.getJSONObject("dns").getJSONArray("servers").getJSONObject(0)
         assertEquals("77.88.8.8", firstDns.getString("address"))
