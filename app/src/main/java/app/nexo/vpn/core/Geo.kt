@@ -2,6 +2,7 @@ package app.nexo.vpn.core
 
 import android.content.Context
 import android.util.Log
+import android.system.Os
 import java.io.File
 import java.io.FileOutputStream
 
@@ -47,7 +48,7 @@ object Geo {
                 }
                 check(temp.isFile && temp.length() > 0L) { "Empty geo asset: $name" }
                 // Never mark an update complete unless the new file was actually installed.
-                check(temp.renameTo(target)) { "Unable to install geo asset: $name" }
+                Os.rename(temp.absolutePath, target.absolutePath)
                 writeStampAtomically(stamp, version)
             } finally {
                 if (temp.exists()) temp.delete()
@@ -63,7 +64,7 @@ object Geo {
                 output.write(value.toByteArray(Charsets.UTF_8))
                 output.fd.sync()
             }
-            check(temp.renameTo(target)) { "Unable to install geo version stamp: ${target.name}" }
+            Os.rename(temp.absolutePath, target.absolutePath)
         } finally {
             if (temp.exists()) temp.delete()
         }
