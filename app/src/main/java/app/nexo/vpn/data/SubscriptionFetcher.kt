@@ -24,60 +24,141 @@ class FetchResult(
 )
 
 /**
- * Загружает подписку. Понимает стандартные заголовки панелей (Marzban, 3x-ui, Remnawave и др.):
- * profile-title, subscription-userinfo, profile-update-interval, support-url, announce.
+ * Загружает подписку и поддерживает стандартные заголовки панелей.
+ * Device metadata is opt-in and is never forwarded to a different redirect origin.
  */
 object SubscriptionFetcher {
 
-    suspend fun fetch(context: Context, url: String, subId: String, userAgent: String): FetchResult =
-        withContext(Dispatchers.IO) {
-            val conn = URL(url).openConnection() as HttpURLConnection
-            try {
-                conn.connectTimeout = 15_000
-                conn.readTimeout = 20_000
-                conn.instanceFollowRedirects = true
-                conn.setRequestProperty("User-Agent", userAgent.ifBlank { "NexoVPN/${BuildConfig.VERSION_NAME}" })
-                conn.setRequestProperty("Accept", "*/*")
+    private const val MAX_REDIRECTS = 5
+
+    suspend fun fetch(
+        context: Context,
+        url: String,
+        subId: String,
+        userAgent: String,
+        sendDeviceInfo: Boolean = false,
+    ): FetchResult = withContext(Dispatchers.IO) {
+        val conn = openConnection(context, url, userAgent, sendDeviceInfo)
+        try {
+            val code = conn.responseCode
+            if (code !in 200..299) error("HTTP $code")
+            val body = conn.inputStream.bufferedReader().use { it.readText() }
+
+            val headers = mutableMapOf<String, String>()
+            conn.headerFields.forEach { (k, v) ->
+                if (k != null && v.isNotEmpty()) headers[k.lowercase()] = v.first()
+            }
+            LinkParser.decodeMaybeBase64(body).lineSequence()
+                .filter { it.startsWith("#") && it.contains(':') }
+                .forEach {
+                    val key = it.removePrefix("#").substringBefore(':').trim().lowercase()
+                    headers.putIfAbsent(key, it.substringAfter(':').trim())
+                }
+
+            val info = parseUserInfo(headers["subscription-userinfo"].orEmpty())
+            val servers = LinkParser.parseMany(body, subId)
+            if (servers.isEmpty()) error("В подписке нет поддерживаемых серверов")
+
+            FetchResult(
+                servers = servers,
+                title = headers["profile-title"]?.let(::decodeTitle)?.takeIf { it.isNotBlank() },
+                upload = info["upload"] ?: 0,
+                download = info["download"] ?: 0,
+                total = info["total"] ?: 0,
+                expire = info["expire"] ?: 0,
+                updateIntervalHours = headers["profile-update-interval"]?.trim()?.toIntOrNull() ?: 0,
+                supportUrl = headers["support-url"].orEmpty(),
+                announce = headers["announce"]?.let(::decodeTitle).orEmpty(),
+            )
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun openConnection(
+        context: Context,
+        rawUrl: String,
+        userAgent: String,
+        sendDeviceInfo: Boolean,
+    ): HttpURLConnection {
+        val initial = URL(rawUrl)
+        validateHttpUrl(initial)
+        var current = initial
+
+        for (redirect in 0..MAX_REDIRECTS) {
+            val conn = current.openConnection() as? HttpURLConnection
+                ?: error("Unsupported subscription URL")
+            conn.connectTimeout = 15_000
+            conn.readTimeout = 20_000
+            conn.instanceFollowRedirects = false
+            conn.setRequestProperty("User-Agent", userAgent.ifBlank { "NexoVPN/${BuildConfig.VERSION_NAME}" })
+            conn.setRequestProperty("Accept", "*/*")
+
+            // Device identifiers are sent only after explicit opt-in and only to the
+            // original origin. A redirect to another host/port/scheme never receives them.
+            if (sendDeviceInfo && sameOrigin(initial, current)) {
                 conn.setRequestProperty("x-hwid", hwid(context))
                 conn.setRequestProperty("x-device-os", "Android")
                 conn.setRequestProperty("x-ver-os", Build.VERSION.RELEASE)
                 conn.setRequestProperty("x-device-model", Build.MODEL)
-
-                val code = conn.responseCode
-                if (code !in 200..299) error("HTTP $code")
-                val body = conn.inputStream.bufferedReader().use { it.readText() }
-
-                val headers = mutableMapOf<String, String>()
-                conn.headerFields.forEach { (k, v) -> if (k != null && v.isNotEmpty()) headers[k.lowercase()] = v.first() }
-                // Некоторые панели дублируют метаданные строками вида "#profile-title: ..." в теле
-                LinkParser.decodeMaybeBase64(body).lineSequence()
-                    .filter { it.startsWith("#") && it.contains(':') }
-                    .forEach {
-                        val key = it.removePrefix("#").substringBefore(':').trim().lowercase()
-                        headers.putIfAbsent(key, it.substringAfter(':').trim())
-                    }
-
-                val info = parseUserInfo(headers["subscription-userinfo"].orEmpty())
-                val servers = LinkParser.parseMany(body, subId)
-                if (servers.isEmpty()) error("В подписке нет поддерживаемых серверов")
-
-                FetchResult(
-                    servers = servers,
-                    title = headers["profile-title"]?.let(::decodeTitle)?.takeIf { it.isNotBlank() },
-                    upload = info["upload"] ?: 0,
-                    download = info["download"] ?: 0,
-                    total = info["total"] ?: 0,
-                    expire = info["expire"] ?: 0,
-                    updateIntervalHours = headers["profile-update-interval"]?.trim()?.toIntOrNull() ?: 0,
-                    supportUrl = headers["support-url"].orEmpty(),
-                    announce = headers["announce"]?.let(::decodeTitle).orEmpty(),
-                )
-            } finally {
-                conn.disconnect()
             }
-        }
 
-    fun defaultName(url: String): String = runCatching { Uri.parse(url).host }.getOrNull() ?: "Подписка"
+            val code = conn.responseCode
+            if (code !in REDIRECT_CODES) return conn
+
+            val location = conn.getHeaderField("Location")
+                ?: run { conn.disconnect(); error("Redirect without Location header") }
+            if (redirect == MAX_REDIRECTS) {
+                conn.disconnect()
+                error("Too many subscription redirects")
+            }
+
+            val next = try {
+                URL(current, location)
+            } catch (e: Exception) {
+                conn.disconnect()
+                throw IllegalArgumentException("Invalid subscription redirect", e)
+            }
+            try {
+                validateHttpUrl(next)
+                if (current.protocol.equals("https", true) && next.protocol.equals("http", true)) {
+                    error("HTTPS subscription cannot redirect to HTTP")
+                }
+            } catch (e: Exception) {
+                conn.disconnect()
+                throw e
+            }
+            conn.disconnect()
+            current = next
+        }
+        error("Too many subscription redirects")
+    }
+
+    private fun validateHttpUrl(url: URL) {
+        require(url.protocol.equals("http", true) || url.protocol.equals("https", true)) {
+            "Only HTTP(S) subscription URLs are supported"
+        }
+        require(!url.host.isNullOrBlank() && url.userInfo == null) { "Invalid subscription URL" }
+    }
+
+    private fun sameOrigin(a: URL, b: URL): Boolean =
+        a.protocol.equals(b.protocol, true) &&
+            a.host.equals(b.host, true) &&
+            effectivePort(a) == effectivePort(b)
+
+    private fun effectivePort(url: URL): Int =
+        if (url.port != -1) url.port else if (url.protocol.equals("https", true)) 443 else 80
+
+    private val REDIRECT_CODES = setOf(
+        HttpURLConnection.HTTP_MOVED_PERM,
+        HttpURLConnection.HTTP_MOVED_TEMP,
+        HttpURLConnection.HTTP_SEE_OTHER,
+        307,
+        308,
+    )
+
+    fun defaultName(url: String): String =
+        runCatching { Uri.parse(url).host }.getOrNull() ?: "Подписка"
 
     internal fun decodeTitle(v: String): String =
         if (v.startsWith("base64:")) runCatching { LinkParser.base64(v.removePrefix("base64:")) }.getOrDefault(v)
