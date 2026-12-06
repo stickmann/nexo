@@ -168,9 +168,18 @@ object SubscriptionFetcher {
         error("Too many subscription redirects")
     }
 
-    private fun validateHttpUrl(url: URL) {
+    /** Разрешены ли подписки по HTTP: только в отладочной сборке. */
+    internal var allowCleartext: Boolean = BuildConfig.ALLOW_CLEARTEXT_SUBSCRIPTIONS
+
+    fun isSupportedUrl(raw: String): Boolean =
+        runCatching { validateHttpUrl(URL(raw.trim())) }.isSuccess
+
+    internal fun validateHttpUrl(url: URL) {
         require(url.protocol.equals("http", true) || url.protocol.equals("https", true)) {
             "Only HTTP(S) subscription URLs are supported"
+        }
+        require(allowCleartext || url.protocol.equals("https", true)) {
+            "Подписки по HTTP не поддерживаются: нужен адрес https://"
         }
         require(!url.host.isNullOrBlank() && url.userInfo == null) { "Invalid subscription URL" }
     }

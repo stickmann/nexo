@@ -30,7 +30,27 @@ Android-клиент для прокси-подписок на базе **Xray-c
 Или запушьте репозиторий на GitHub: workflow `.github/workflows/build.yml` соберёт APK
 и приложит его к запуску в разделе **Actions → Artifacts**.
 
-Release-сборка подписана debug-ключом. Перед публикацией подключите свой keystore в `app/build.gradle.kts`.
+### Подпись release-сборки
+
+Ключ в репозитории не хранится. Создайте его один раз и сохраните в надёжном месте: без него
+нельзя будет выпускать обновления приложения.
+
+```bash
+keytool -genkeypair -v -keystore nexo-release.jks -alias nexo -keyalg RSA -keysize 4096 -validity 10000
+```
+
+Для сборки в GitHub Actions добавьте секреты репозитория (Settings → Secrets and variables → Actions):
+`NEXO_KEYSTORE_BASE64` (результат `base64 -w0 nexo-release.jks`), `NEXO_KEYSTORE_PASSWORD`,
+`NEXO_KEY_ALIAS`, `NEXO_KEY_PASSWORD`. Для локальной сборки задайте те же значения через переменные
+окружения (`NEXO_KEYSTORE_FILE` — путь к файлу) или `~/.gradle/gradle.properties`
+(`nexo.keystore.file`, `nexo.keystore.password`, `nexo.key.alias`, `nexo.key.password`).
+
+Без ключа release-APK собирается неподписанным. Для проверки на телефоне используйте debug-APK
+(артефакт `nexo-vpn-debug-for-testing`).
+
+Release-сборка минифицируется R8 (правила в `app/proguard-rules.pro`); в CI её копия с отладочной
+подписью проверяется на эмуляторах (`scripts/ci/r8-smoke.sh`). Подписки в release загружаются только
+по HTTPS; HTTP разрешён лишь в debug-сборке для тестов.
 
 ## Тесты
 

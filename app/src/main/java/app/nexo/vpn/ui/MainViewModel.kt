@@ -104,6 +104,12 @@ class MainViewModel(
     fun addSubscription(url: String, name: String = "") {
         val trimmed = url.trim()
         if (Store.state.value.subscriptions.any { it.url == trimmed }) return toast("Подписка уже добавлена")
+        if (!SubscriptionFetcher.isSupportedUrl(trimmed)) {
+            return toast(
+                if (trimmed.startsWith("http://", ignoreCase = true)) "Подписки по HTTP не поддерживаются: нужен адрес https://"
+                else "Неверный адрес подписки"
+            )
+        }
         val sub = Subscription(name = name.ifBlank { SubscriptionFetcher.defaultName(trimmed) }, url = trimmed)
         Store.update { it.copy(subscriptions = it.subscriptions + sub) }
         viewModelScope.launch { update(sub, silent = false) }
