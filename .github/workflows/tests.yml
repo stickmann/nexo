@@ -74,7 +74,10 @@ jobs:
         run: ./scripts/fetch-deps.sh
 
       - name: Build app and tests
-        run: ./gradlew --no-daemon assembleDebug assembleDebugAndroidTest assembleR8check
+        # lint для r8check не нужен (release-lint выполняется в «Build APK»); повтор — на случай сбоев Maven Central
+        run: |
+          T="assembleDebug assembleDebugAndroidTest assembleR8check -x lintVitalR8check"
+          ./gradlew --no-daemon $T || (sleep 30 && ./gradlew --no-daemon $T)
 
       - name: Start test Xray server
         run: ./scripts/ci/start-test-server.sh
