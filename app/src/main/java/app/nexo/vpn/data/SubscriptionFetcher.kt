@@ -141,7 +141,10 @@ object SubscriptionFetcher {
         require(!url.host.isNullOrBlank() && url.userInfo == null) { "Invalid subscription URL" }
     }
 
-    internal fun shouldSendDeviceInfo(optedIn: Boolean, initial: URL, current: URL): Boolean =\n        optedIn && sameOrigin(initial, current)\n\n    private fun sameOrigin(a: URL, b: URL): Boolean =
+    internal fun shouldSendDeviceInfo(optedIn: Boolean, initial: URL, current: URL): Boolean =
+        optedIn && sameOrigin(initial, current)
+
+    private fun sameOrigin(a: URL, b: URL): Boolean =
         a.protocol.equals(b.protocol, true) &&
             a.host.equals(b.host, true) &&
             effectivePort(a) == effectivePort(b)
