@@ -58,7 +58,7 @@ app/src/main/java/app/nexo/vpn/
 │   └── SubscriptionFetcher.kt  загрузка подписок и их метаданных
 ├── core/
 │   ├── XrayConfigBuilder.kt    генерация конфигурации Xray
-│   └── Geo.kt                  geo-файлы
+│   └── Geo.kt                  потокобезопасная установка geo-файлов
 ├── vpn/
 │   ├── NexoVpnService.kt       VpnService + ядро Xray (TUN)
 │   └── VpnTileService.kt       плитка быстрых настроек
