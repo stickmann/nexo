@@ -5,7 +5,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.net.VpnService
-import androidx.appcompat.app.AlertDialog
+import android.app.AlertDialog
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -64,7 +64,7 @@ class MainActivity : ComponentActivity() {
         val preview = text.replace(Regex("\\s+"), " ").take(180)
         AlertDialog.Builder(this)
             .setTitle("Импортировать данные?")
-            .setMessage("Nexo получит данные из внешней ссылки. Если это подписка, приложение подключится к указанному серверу только после вашего подтверждения.\\n\\n$preview")
+            .setMessage("Nexo получит данные из внешней ссылки. Если это подписка, приложение подключится к указанному серверу только после вашего подтверждения.\n\n$preview")
             .setNegativeButton("Отмена", null)
             .setPositiveButton("Импортировать") { _, _ -> vm.importText(text) }
             .show()
