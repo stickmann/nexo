@@ -52,8 +52,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { api: 24, android: "7" }
           - { api: 29, android: "10" }
+          - { api: 31, android: "12" }
           - { api: 33, android: "13" }
           - { api: 35, android: "15" }
     steps:

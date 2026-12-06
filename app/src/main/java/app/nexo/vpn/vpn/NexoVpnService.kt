@@ -180,7 +180,7 @@ class NexoVpnService : VpnService() {
         // Always capture IPv6. When IPv6 is disabled, Xray explicitly blackholes it;
         // omitting the route here would let Android send IPv6 outside the VPN.
         b.addAddress("fd66:6e78::1", 126).addRoute("::", 0)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) b.setMetered(false)
+        b.setMetered(false)
         b.setConfigureIntent(
             PendingIntent.getActivity(
                 this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
@@ -287,10 +287,8 @@ class NexoVpnService : VpnService() {
     }
 
     private fun createChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val ch = NotificationChannel(CHANNEL, "VPN", NotificationManager.IMPORTANCE_LOW)
-            getSystemService(NotificationManager::class.java).createNotificationChannel(ch)
-        }
+        val ch = NotificationChannel(CHANNEL, "VPN", NotificationManager.IMPORTANCE_LOW)
+        getSystemService(NotificationManager::class.java).createNotificationChannel(ch)
     }
 
     private fun buildNotification(server: String, connecting: Boolean): Notification {

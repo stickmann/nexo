@@ -18,7 +18,7 @@ android {
 
     defaultConfig {
         applicationId = "app.nexo.vpn"
-        minSdk = 24
+        minSdk = 29 // Android 10+
         targetSdk = 35
         // Версию задаёт workflow релиза по тегу vX.Y.Z; локальные и CI-сборки — 1.0.0
         versionCode = System.getenv("NEXO_VERSION_CODE")?.toIntOrNull() ?: 1

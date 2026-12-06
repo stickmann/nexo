@@ -119,17 +119,14 @@ object Updater {
             target
         }
 
-    /** Разрешена ли установка из этого приложения (Android 8+ спрашивает пользователя). */
-    fun canInstall(ctx: Context): Boolean =
-        Build.VERSION.SDK_INT < Build.VERSION_CODES.O || ctx.packageManager.canRequestPackageInstalls()
+    /** Разрешил ли пользователь установку приложений из Nexo. */
+    fun canInstall(ctx: Context): Boolean = ctx.packageManager.canRequestPackageInstalls()
 
     fun openInstallPermission(ctx: Context) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            ctx.startActivity(
-                Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${ctx.packageName}"))
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            )
-        }
+        ctx.startActivity(
+            Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${ctx.packageName}"))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
     }
 
     fun install(ctx: Context, apk: File) {

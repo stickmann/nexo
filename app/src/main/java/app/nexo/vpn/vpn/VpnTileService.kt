@@ -25,9 +25,7 @@ class VpnTileService : TileService() {
                     is VpnStatus.Connected, VpnStatus.Connecting -> Tile.STATE_ACTIVE
                     else -> Tile.STATE_INACTIVE
                 }
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    tile.subtitle = Store.selected?.remark
-                }
+                tile.subtitle = Store.selected?.remark
                 tile.updateTile()
             }
         }
