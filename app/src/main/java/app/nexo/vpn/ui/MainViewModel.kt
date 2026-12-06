@@ -17,9 +17,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
 import libv2ray.Libv2ray
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
@@ -28,6 +30,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val messages: SharedFlow<String> = _messages.asSharedFlow()
 
     val updating = MutableStateFlow(false)
+
+    // A refresh for one subscription must not overlap another refresh for the same ID.
+    private val subscriptionLocks = ConcurrentHashMap<String, Mutex>()
 
     init {
         val s = Store.state.value
@@ -79,13 +84,27 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private suspend fun update(sub: Subscription, silent: Boolean) {
+        val lock = subscriptionLocks.getOrPut(sub.id) { Mutex() }
+        // Skip duplicate refreshes instead of queuing stale requests behind an in-flight one.
+        if (!lock.tryLock()) return
         updating.value = true
         try {
+            // The subscription may have been deleted or edited before this coroutine started.
+            val current = Store.state.value.subscriptions.firstOrNull { it.id == sub.id }
+            if (!SubscriptionUpdatePolicy.canApply(current, sub)) return
+
             val settings = Store.state.value.settings
-            val r = SubscriptionFetcher.fetch(getApplication(), sub.url, sub.id, settings.userAgent, settings.sendDeviceInfo)
+            val r = SubscriptionFetcher.fetch(
+                getApplication(), current!!.url, current.id, settings.userAgent, settings.sendDeviceInfo
+            )
+            var applied = false
             Store.update { st ->
+                val active = st.subscriptions.firstOrNull { it.id == sub.id }
+                // A delete or URL change while the network request was running invalidates its result.
+                if (!SubscriptionUpdatePolicy.canApply(active, current)) return@update st
+
+                applied = true
                 val old = st.selected
-                // сохраняем выбор, если сервер с тем же именем остался в подписке
                 val newSelected = when {
                     old == null -> r.servers.first().id
                     old.subId == sub.id -> (r.servers.firstOrNull { it.remark == old.remark } ?: r.servers.first()).id
@@ -105,11 +124,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     selectedId = newSelected,
                 )
             }
-            if (!silent) toast("«${r.title ?: sub.name}»: ${r.servers.size} серверов")
+            if (applied && !silent) toast("«${r.title ?: current.name}»: ${r.servers.size} серверов")
         } catch (e: Exception) {
             if (!silent) toast("Ошибка обновления «${sub.name}»: ${e.message}")
         } finally {
             updating.value = false
+            lock.unlock()
         }
     }
 
