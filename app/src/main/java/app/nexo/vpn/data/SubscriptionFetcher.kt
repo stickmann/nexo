@@ -30,6 +30,8 @@ class FetchResult(
 object SubscriptionFetcher {
 
     private const val MAX_REDIRECTS = 5
+    internal const val MAX_RESPONSE_BYTES = 2 * 1024 * 1024
+    internal const val MAX_PROFILES = 500
 
     suspend fun fetch(
         context: Context,
@@ -42,7 +44,11 @@ object SubscriptionFetcher {
         try {
             val code = conn.responseCode
             if (code !in 200..299) error("HTTP $code")
-            val body = conn.inputStream.bufferedReader().use { it.readText() }
+            val declaredLength = conn.contentLengthLong
+            if (declaredLength > MAX_RESPONSE_BYTES) {
+                error("Subscription response exceeds the 2 MiB limit")
+            }
+            val body = String(readBounded(conn.inputStream, MAX_RESPONSE_BYTES), Charsets.UTF_8)
 
             val headers = mutableMapOf<String, String>()
             conn.headerFields.forEach { (k, v) ->
@@ -56,7 +62,7 @@ object SubscriptionFetcher {
                 }
 
             val info = parseUserInfo(headers["subscription-userinfo"].orEmpty())
-            val servers = LinkParser.parseMany(body, subId)
+            val servers = LinkParser.parseManyLimited(body, subId, MAX_PROFILES)
             if (servers.isEmpty()) error("В подписке нет поддерживаемых серверов")
 
             FetchResult(
@@ -73,6 +79,26 @@ object SubscriptionFetcher {
         } finally {
             conn.disconnect()
         }
+    }
+
+
+    /** Read at most [maxBytes], including when the server omits Content-Length. */
+    internal fun readBounded(input: java.io.InputStream, maxBytes: Int): ByteArray {
+        require(maxBytes >= 0) { "maxBytes must not be negative" }
+        val output = java.io.ByteArrayOutputStream(minOf(maxBytes, 8192))
+        val buffer = ByteArray(8192)
+        var total = 0
+        while (true) {
+            val count = input.read(buffer)
+            if (count < 0) break
+            if (count == 0) continue
+            if (count > maxBytes - total) {
+                error("Subscription response exceeds the configured size limit")
+            }
+            output.write(buffer, 0, count)
+            total += count
+        }
+        return output.toByteArray()
     }
 
     private fun openConnection(
