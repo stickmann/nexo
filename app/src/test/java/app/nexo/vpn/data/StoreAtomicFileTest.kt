@@ -25,6 +25,18 @@ class StoreAtomicFileTest {
     }
 
     @Test
+    fun openReadRecoversWhenOnlyBackupFileExists() {
+        val base = File(RuntimeEnvironment.getApplication().cacheDir, "store-atomic-backup/state.json")
+        base.parentFile?.mkdirs()
+        val atomic = AtomicFile(base)
+        Store.writeAtomically(atomic, "recoverable-state".toByteArray())
+        val backup = File(base.path + ".bak")
+        assertEquals(true, base.renameTo(backup))
+
+        assertEquals("recoverable-state", atomic.openRead().bufferedReader().use { it.readText() })
+    }
+
+    @Test
     fun failedWriteKeepsPreviousCompleteState() {
         val base = File(RuntimeEnvironment.getApplication().cacheDir, "store-atomic-failure/state.json")
         base.parentFile?.mkdirs()
