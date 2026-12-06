@@ -78,6 +78,38 @@ class MainViewModel(
         savedState[KEY_PENDING_IMPORT] = null
     }
 
+    /**
+     * «Продлить подписку»: открывает страницу провайдера и запоминает подписку, чтобы при
+     * возвращении в приложение сразу обновить её и показать новый срок. Хранится в
+     * SavedStateHandle — переживает выгрузку процесса, пока пользователь платит в браузере.
+     */
+    fun openRenewal(context: android.content.Context, sub: Subscription) {
+        val url = app.nexo.vpn.data.RenewalPolicy.safeUrl(sub.webPageUrl) ?: return toast("Некорректный адрес страницы продления")
+        val opened = runCatching {
+            context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)))
+        }.isSuccess
+        if (opened) savedState[KEY_PENDING_RENEWAL] = sub.id else toast("Не удалось открыть страницу продления")
+    }
+
+    /** Вызывается при возвращении на экран: обновляет подписку после продления. */
+    fun onResumeAfterRenewal() {
+        val id = savedState.get<String>(KEY_PENDING_RENEWAL) ?: return
+        savedState[KEY_PENDING_RENEWAL] = null
+        val sub = Store.state.value.subscriptions.firstOrNull { it.id == id } ?: return
+        val before = sub.expire to sub.total
+        viewModelScope.launch {
+            update(sub, silent = true)
+            val after = Store.state.value.subscriptions.firstOrNull { it.id == id } ?: return@launch
+            when {
+                after.lastUpdated == sub.lastUpdated -> toast("Не удалось обновить «${sub.name}». Потяните обновление вручную позже")
+                (after.expire to after.total) != before && after.expire > 0 ->
+                    toast("Подписка продлена до ${formatDate(after.expire)}")
+                (after.expire to after.total) != before -> toast("Подписка «${after.name}» обновлена")
+                else -> toast("Подписка обновлена. Если оплата прошла, срок изменится в течение нескольких минут")
+            }
+        }
+    }
+
     val updating = MutableStateFlow(false)
 
     /** Обновление приложения (объявлено до init: там запускается автопроверка). */
@@ -249,7 +281,7 @@ class MainViewModel(
                             lastUpdated = System.currentTimeMillis(),
                             upload = r.upload, download = r.download, total = r.total, expire = r.expire,
                             updateIntervalHours = r.updateIntervalHours,
-                            supportUrl = r.supportUrl, announce = r.announce,
+                            supportUrl = r.supportUrl, announce = r.announce, webPageUrl = r.webPageUrl,
                         )
                     },
                     selectedId = newSelected,
@@ -337,5 +369,6 @@ class MainViewModel(
 }
 
 private const val KEY_PENDING_IMPORT = "pending_import"
+private const val KEY_PENDING_RENEWAL = "pending_renewal"
 
 data class AppInfo(val packageName: String, val label: String, val system: Boolean)

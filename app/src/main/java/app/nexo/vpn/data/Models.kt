@@ -67,8 +67,32 @@ data class Subscription(
     val updateIntervalHours: Int = 0,
     val supportUrl: String = "",
     val announce: String = "",
+    /** Страница продления/оплаты: заголовок profile-shop-page-url, иначе profile-web-page-url. */
+    val webPageUrl: String = "",
 ) {
     val used: Long get() = upload + download
+}
+
+/** Кнопка «Продлить подписку»: адрес и срочность. */
+object RenewalPolicy {
+    /** Открываем только https и ссылки Telegram — через кнопку нельзя открыть что-то постороннее. */
+    fun safeUrl(raw: String): String? {
+        val url = raw.trim()
+        val scheme = url.substringBefore(':', "").lowercase()
+        val ok = when (scheme) {
+            "https" -> runCatching { java.net.URI(url).host }.getOrNull()?.isNotBlank() == true
+            "tg" -> url.length > 5
+            else -> false
+        }
+        return url.takeIf { ok }
+    }
+
+    /** Пора продлевать: меньше 3 дней, уже истекла или израсходовано 90% трафика. */
+    fun isUrgent(sub: Subscription, nowMs: Long = System.currentTimeMillis()): Boolean {
+        val expiring = sub.expire > 0 && sub.expire * 1000 - nowMs < 3 * 86_400_000L
+        val trafficLow = sub.total > 0 && sub.used >= sub.total * 0.9
+        return expiring || trafficLow
+    }
 }
 
 @Serializable

@@ -31,6 +31,12 @@ import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.SupportAgent
+import androidx.compose.material.icons.rounded.Autorenew
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import app.nexo.vpn.data.RenewalPolicy
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -75,7 +81,9 @@ fun HomeScreen(vm: MainViewModel, onToggle: () -> Unit, openServers: () -> Unit,
         Spacer(Modifier.height(16.dp))
         Text("Nexo", fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.fillMaxWidth())
         Spacer(Modifier.height(12.dp))
-        sub?.let { SubscriptionCard(it) }
+        // Вернулись со страницы продления — сразу обновляем подписку
+        LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.onResumeAfterRenewal() }
+        sub?.let { s -> SubscriptionCard(s, onRenew = { ctx -> vm.openRenewal(ctx, s) }) }
 
         Spacer(Modifier.weight(1f))
         ConnectButton(status, enabled = selected != null, onClick = onToggle)
@@ -161,7 +169,7 @@ private fun PulseRing(color: Color) {
 }
 
 @Composable
-private fun SubscriptionCard(sub: Subscription) {
+private fun SubscriptionCard(sub: Subscription, onRenew: (android.content.Context) -> Unit) {
     val context = LocalContext.current
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Surface1).padding(16.dp)
@@ -201,6 +209,23 @@ private fun SubscriptionCard(sub: Subscription) {
         if (sub.announce.isNotBlank()) {
             Spacer(Modifier.height(6.dp))
             Text(sub.announce, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface)
+        }
+        if (RenewalPolicy.safeUrl(sub.webPageUrl) != null) {
+            Spacer(Modifier.height(14.dp))
+            val urgent = RenewalPolicy.isUrgent(sub)
+            Button(
+                onClick = { onRenew(context) },
+                modifier = Modifier.fillMaxWidth().height(40.dp),
+                shape = RoundedCornerShape(20.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (urgent) Amber else Accent.copy(alpha = 0.16f),
+                    contentColor = if (urgent) Color(0xFF1A1300) else Color(0xFF8FB0FF),
+                ),
+            ) {
+                Icon(Icons.Rounded.Autorenew, null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Продлить подписку", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+            }
         }
     }
 }

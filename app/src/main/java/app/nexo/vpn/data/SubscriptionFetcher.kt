@@ -21,6 +21,7 @@ class FetchResult(
     val updateIntervalHours: Int,
     val supportUrl: String,
     val announce: String,
+    val webPageUrl: String = "",
 )
 
 /** Сервер подписки ответил кодом, отличным от 2xx. */
@@ -82,6 +83,7 @@ object SubscriptionFetcher {
                 updateIntervalHours = headers["profile-update-interval"]?.trim()?.toIntOrNull() ?: 0,
                 supportUrl = headers["support-url"].orEmpty(),
                 announce = headers["announce"]?.let(::decodeTitle).orEmpty(),
+                webPageUrl = renewalUrl(headers),
             )
         } finally {
             conn.disconnect()
@@ -199,6 +201,15 @@ object SubscriptionFetcher {
         307,
         308,
     )
+
+    /**
+     * Адрес для кнопки «Продлить подписку»: отдельный заголовок profile-shop-page-url (магазин/оплата),
+     * а если его нет — profile-web-page-url (страница подписки, его отдают Remnawave и другие панели).
+     */
+    internal fun renewalUrl(headers: Map<String, String>): String =
+        listOf("profile-shop-page-url", "profile-web-page-url")
+            .firstNotNullOfOrNull { headers[it]?.trim()?.takeIf(String::isNotEmpty) }
+            .orEmpty()
 
     fun defaultName(url: String): String =
         runCatching { Uri.parse(url).host }.getOrNull() ?: "Подписка"
