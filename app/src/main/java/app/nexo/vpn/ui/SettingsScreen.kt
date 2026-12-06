@@ -110,7 +110,7 @@ fun SettingsScreen(vm: MainViewModel, openAppPicker: () -> Unit, modifier: Modif
             }
             SwitchItem(
                 "Передавать данные устройства",
-                "Android ID и модель устройства отправляются провайдеру подписки; выключено по умолчанию",
+                "Передавать Android ID и модель провайдеру подписки; выключено по умолчанию",
                 s.sendDeviceInfo,
             ) { v -> vm.updateSettings { it.copy(sendDeviceInfo = v) } }
             ListItem(
@@ -129,7 +129,7 @@ fun SettingsScreen(vm: MainViewModel, openAppPicker: () -> Unit, modifier: Modif
                 colors = itemColors,
             )
             Text(
-                "Изменения настроек применяются при следующем подключении.",
+                "Настройки применяются при следующем подключении или обновлении подписки.",
                 color = Muted, fontSize = 12.sp, modifier = Modifier.padding(16.dp),
             )
         }
