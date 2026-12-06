@@ -108,6 +108,11 @@ fun SettingsScreen(vm: MainViewModel, openAppPicker: () -> Unit, modifier: Modif
             SwitchItem("Автообновление", "Обновлять подписки при запуске по интервалу провайдера", s.autoUpdateSubs) { v ->
                 vm.updateSettings { it.copy(autoUpdateSubs = v) }
             }
+            SwitchItem(
+                "Передавать данные устройства",
+                "Android ID и модель устройства отправляются провайдеру подписки; выключено по умолчанию",
+                s.sendDeviceInfo,
+            ) { v -> vm.updateSettings { it.copy(sendDeviceInfo = v) } }
             ListItem(
                 headlineContent = { Text("User-Agent") },
                 supportingContent = { Text(s.userAgent) },
