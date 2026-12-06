@@ -105,7 +105,7 @@ dependencies {
     // Ядро Xray (libv2ray.aar из 2dust/AndroidLibXrayLite) — скачивается scripts/fetch-deps.sh
     implementation(fileTree(mapOf("dir" to "libs", "include" to listOf("*.aar", "*.jar"))))
 
-    val composeBom = platform("androidx.compose:compose-bom:2024.12.01")
+    val composeBom = platform("androidx.compose:compose-bom:2026.12.00")
     implementation(composeBom)
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-tooling-preview")
