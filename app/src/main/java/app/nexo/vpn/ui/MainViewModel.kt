@@ -22,6 +22,7 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 import libv2ray.Libv2ray
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
@@ -33,6 +34,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     // A refresh for one subscription must not overlap another refresh for the same ID.
     private val subscriptionLocks = ConcurrentHashMap<String, Mutex>()
+    private val activeSubscriptionUpdates = AtomicInteger(0)
 
     init {
         val s = Store.state.value
@@ -87,7 +89,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val lock = subscriptionLocks.getOrPut(sub.id) { Mutex() }
         // Skip duplicate refreshes instead of queuing stale requests behind an in-flight one.
         if (!lock.tryLock()) return
-        updating.value = true
+        updating.value = activeSubscriptionUpdates.incrementAndGet() > 0
         try {
             // The subscription may have been deleted or edited before this coroutine started.
             val current = Store.state.value.subscriptions.firstOrNull { it.id == sub.id }
@@ -128,7 +130,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         } catch (e: Exception) {
             if (!silent) toast("Ошибка обновления «${sub.name}»: ${e.message}")
         } finally {
-            updating.value = false
+            updating.value = activeSubscriptionUpdates.decrementAndGet() > 0
             lock.unlock()
         }
     }
