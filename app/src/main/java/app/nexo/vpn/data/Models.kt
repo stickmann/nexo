@@ -112,3 +112,19 @@ data class AppState(
     val selected: ServerProfile?
         get() = servers.firstOrNull { it.id == selectedId } ?: servers.firstOrNull()
 }
+
+
+/** Policy helpers for per-application VPN routing. */
+object PerAppPolicy {
+    /**
+     * Android's VpnService.Builder treats an absent allowlist as "all applications".
+     * Reject an empty effective allowlist rather than accidentally widening the VPN scope.
+     */
+    fun requireProxyOnlyPackages(packages: Set<String>, ownPackage: String): List<String> {
+        val selected = packages.filter { it.isNotBlank() && it != ownPackage }.distinct()
+        require(selected.isNotEmpty()) {
+            "Выберите хотя бы одно приложение для режима «Только выбранные через VPN»"
+        }
+        return selected
+    }
+}
