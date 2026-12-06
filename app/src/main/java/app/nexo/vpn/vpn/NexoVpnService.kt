@@ -141,7 +141,10 @@ class NexoVpnService : VpnService() {
                     val pfd = establishTun(settings, profile.remark)
                         ?: throw IllegalStateException("Нет разрешения на VPN")
                     tun = pfd
-                    // Geo.prepare() is asynchronous; wait for a complete, verified install before\n                    // building a geoip-based routing config.\n                    val geoAvailable = Geo.ensurePrepared(this@NexoVpnService)\n                    val config = XrayConfigBuilder.build(profile, settings, geoAvailable)
+                    // Geo.prepare() is asynchronous; wait for a complete, verified install before
+                    // building a geoip-based routing config.
+                    val geoAvailable = Geo.ensurePrepared(this@NexoVpnService)
+                    val config = XrayConfigBuilder.build(profile, settings, geoAvailable)
                     val core = Libv2ray.newCoreController(callback)
                     controller = core
                     core.startLoop(config, pfd.fd)
