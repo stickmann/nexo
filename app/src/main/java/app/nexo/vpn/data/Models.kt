@@ -96,6 +96,8 @@ data class AppSettings(
     val perAppPackages: Set<String> = emptySet(),
     val pingUrl: String = "https://www.gstatic.com/generate_204",
     val userAgent: String = "NexoVPN/1.0",
+    /** Разрешить передачу Android ID и модели устройства провайдерам подписок. */
+    val sendDeviceInfo: Boolean = false,
     /** уровень журнала ядра: none, error, warning, info, debug */
     val logLevel: String = "warning",
 )
