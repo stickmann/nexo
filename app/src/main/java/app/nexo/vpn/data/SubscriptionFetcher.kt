@@ -44,9 +44,8 @@ object SubscriptionFetcher {
         url: String,
         subId: String,
         userAgent: String,
-        sendDeviceInfo: Boolean = false,
     ): FetchResult = withContext(Dispatchers.IO) {
-        val conn = openConnection(context, url, userAgent, sendDeviceInfo)
+        val conn = openConnection(context, url, userAgent)
         try {
             val code = conn.responseCode
             if (code !in 200..299) throw SubscriptionHttpException(code)
@@ -113,7 +112,6 @@ object SubscriptionFetcher {
         context: Context,
         rawUrl: String,
         userAgent: String,
-        sendDeviceInfo: Boolean,
     ): HttpURLConnection {
         val initial = URL(rawUrl)
         validateHttpUrl(initial)
@@ -125,12 +123,12 @@ object SubscriptionFetcher {
             conn.connectTimeout = 15_000
             conn.readTimeout = 20_000
             conn.instanceFollowRedirects = false
-            conn.setRequestProperty("User-Agent", userAgent.ifBlank { "NexoVPN/${BuildConfig.VERSION_NAME}" })
+            conn.setRequestProperty("User-Agent", userAgent.ifBlank { defaultUserAgent() })
             conn.setRequestProperty("Accept", "*/*")
 
-            // Device identifiers are sent only after explicit opt-in and only to the
-            // original origin. A redirect to another host/port/scheme never receives them.
-            if (shouldSendDeviceInfo(sendDeviceInfo, initial, current)) {
+            // Данные устройства (HWID для лимита устройств у провайдера) передаются всегда,
+            // но только исходному адресу подписки: перенаправление на другой host/порт/схему их не получает.
+            if (shouldSendDeviceInfo(initial, current)) {
                 conn.setRequestProperty("x-hwid", hwid(context))
                 conn.setRequestProperty("x-device-os", "Android")
                 conn.setRequestProperty("x-ver-os", Build.VERSION.RELEASE)
@@ -184,8 +182,7 @@ object SubscriptionFetcher {
         require(!url.host.isNullOrBlank() && url.userInfo == null) { "Invalid subscription URL" }
     }
 
-    internal fun shouldSendDeviceInfo(optedIn: Boolean, initial: URL, current: URL): Boolean =
-        optedIn && sameOrigin(initial, current)
+    internal fun shouldSendDeviceInfo(initial: URL, current: URL): Boolean = sameOrigin(initial, current)
 
     private fun sameOrigin(a: URL, b: URL): Boolean =
         a.protocol.equals(b.protocol, true) &&
@@ -202,16 +199,6 @@ object SubscriptionFetcher {
         307,
         308,
     )
-
-    /**
-     * Панели с лимитом устройств (например, Remnawave) отказывают или отдают пустую подписку,
-     * если клиент не прислал HWID. В этом случае стоит предложить включить передачу данных устройства.
-     */
-    fun mayNeedDeviceInfo(error: Throwable, sendDeviceInfo: Boolean): Boolean =
-        !sendDeviceInfo && (
-            (error is SubscriptionHttpException && error.code in 400..499) ||
-                error is EmptySubscriptionException
-            )
 
     fun defaultName(url: String): String =
         runCatching { Uri.parse(url).host }.getOrNull() ?: "Подписка"
