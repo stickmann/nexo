@@ -36,12 +36,12 @@ class MainActivity : ComponentActivity() {
         ) {
             notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
-        if (savedInstanceState == null) handleIntent(intent)
         setContent {
             NexoTheme {
                 AppRoot(vm = vm, onToggleVpn = ::toggleVpn)
             }
         }
+        if (savedInstanceState == null) window.decorView.post { handleIntent(intent) }
     }
 
     override fun onNewIntent(intent: Intent) {
