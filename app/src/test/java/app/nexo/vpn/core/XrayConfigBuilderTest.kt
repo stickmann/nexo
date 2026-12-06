@@ -149,7 +149,9 @@ class XrayConfigBuilderTest {
         fun ipRules(c: JSONObject) = rules(c).filter { it.has("ip") }.flatMap { it.getJSONArray("ip").strings() }
 
         val global = config(p, settings.copy(routing = RoutingMode.GLOBAL))
-        assertTrue(ipRules(global).isEmpty())
+        // Global routing has no regional bypass rules, but IPv6 is still explicitly
+        // blackholed when disabled so it cannot escape the VPN tunnel.
+        assertEquals(listOf("::/0"), ipRules(global))
 
         val lan = config(p, settings.copy(routing = RoutingMode.BYPASS_LAN))
         assertTrue("10.0.0.0/8" in ipRules(lan))
