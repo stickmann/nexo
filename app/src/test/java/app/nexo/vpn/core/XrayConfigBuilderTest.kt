@@ -2,6 +2,7 @@ package app.nexo.vpn.core
 
 import app.nexo.vpn.data.AppSettings
 import app.nexo.vpn.data.LinkParser
+import app.nexo.vpn.data.MuxQuic
 import app.nexo.vpn.data.Protocol
 import app.nexo.vpn.data.RoutingMode
 import app.nexo.vpn.data.ServerProfile
@@ -208,6 +209,15 @@ class XrayConfigBuilderTest {
         assertFalse(proxy(withFlow).has("mux"))
         val plain = config(profile("vless://$uuid@p:443?type=ws#p"), settings.copy(mux = true))
         assertTrue(proxy(plain).getJSONObject("mux").getBoolean("enabled"))
+    }
+
+    @Test
+    fun muxQuicMapsToXudpProxyUdp443() {
+        val p = profile("vless://$uuid@m.example.com:443?type=ws#m")
+        val allow = JSONObject(XrayConfigBuilder.build(p, settings.copy(mux = true), true, MuxQuic.ALLOW))
+        assertEquals("allow", proxy(allow).getJSONObject("mux").getString("xudpProxyUDP443"))
+        val skip = JSONObject(XrayConfigBuilder.build(p, settings.copy(mux = true), true, MuxQuic.SKIP))
+        assertEquals("skip", proxy(skip).getJSONObject("mux").getString("xudpProxyUDP443"))
     }
 
     @Test

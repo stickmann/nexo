@@ -5,6 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import app.nexo.vpn.core.XrayConfigBuilder
+import app.nexo.vpn.data.AutoConnectType
 import app.nexo.vpn.data.AppSettings
 import app.nexo.vpn.data.LinkParser
 import app.nexo.vpn.data.ServerProfile
@@ -258,7 +259,7 @@ class MainViewModel(
 
             val settings = Store.state.value.settings
             val r = SubscriptionFetcher.fetch(
-                getApplication(), current!!.url, current.id, settings.effectiveUserAgent
+                getApplication(), current!!.url, current.id, settings.effectiveUserAgent, current.requestTimeoutSec
             )
             var applied = false
             Store.update { st ->
@@ -269,6 +270,8 @@ class MainViewModel(
                 applied = true
                 val old = st.selected
                 val newSelected = when {
+                    r.meta.autoConnect && old?.subId != sub.id ->
+                        autoConnectServer(r.servers, r.meta.autoConnectType, Store.pings.value) ?: r.servers.first().id
                     old == null -> r.servers.first().id
                     old.subId == sub.id -> (r.servers.firstOrNull { it.remark == old.remark } ?: r.servers.first()).id
                     else -> old.id
@@ -277,17 +280,24 @@ class MainViewModel(
                     servers = st.servers.filter { it.subId != sub.id } + r.servers,
                     subscriptions = st.subscriptions.map {
                         if (it.id != sub.id) it else it.copy(
-                            name = r.title ?: it.name,
+                            name = r.meta.title.ifBlank { it.name },
                             lastUpdated = System.currentTimeMillis(),
-                            upload = r.upload, download = r.download, total = r.total, expire = r.expire,
-                            updateIntervalHours = r.updateIntervalHours,
-                            supportUrl = r.supportUrl, announce = r.announce, webPageUrl = r.webPageUrl,
+                            upload = r.meta.upload, download = r.meta.download,
+                            total = r.meta.total, expire = r.meta.expire,
+                            updateIntervalHours = r.meta.updateIntervalHours,
+                            supportUrl = r.meta.supportUrl, announce = r.meta.announce,
+                            webPageUrl = r.meta.webPageUrl, sortType = r.meta.sortType,
+                            autoConnect = r.meta.autoConnect, autoConnectType = r.meta.autoConnectType,
+                            pingType = r.meta.pingType, proxyPingMode = r.meta.proxyPingMode,
+                            proxyPingTimeoutSec = r.meta.proxyPingTimeoutSec,
+                            preferredIpType = r.meta.preferredIpType, muxQuic = r.meta.muxQuic,
+                            requestTimeoutSec = r.meta.requestTimeoutSec, routingEnabled = r.meta.routingEnabled,
                         )
                     },
                     selectedId = newSelected,
                 )
             }
-            if (applied && !silent) toast("«${r.title ?: current.name}»: ${r.servers.size} серверов")
+            if (applied && !silent) toast("«${r.meta.title.ifBlank { current.name }}»: ${r.servers.size} серверов")
         } catch (e: CancellationException) {
             // Отмена (например, закрытие экрана) — не ошибка: не показываем сообщение и не глотаем её
             throw e
@@ -349,6 +359,20 @@ class MainViewModel(
             .mapNotNull { s -> pings[s.id]?.takeIf { it > 0 }?.let { s to it } }
             .minByOrNull { it.second }?.first
         if (best == null) toast("Сначала проверьте пинг") else select(best)
+    }
+
+    /** Сервер для авто-подключения по subscription-autoconnect-type. */
+    private fun autoConnectServer(
+        servers: List<ServerProfile>,
+        type: AutoConnectType,
+        pings: Map<String, Long>,
+    ): String? = when (type) {
+        AutoConnectType.RANDOM -> servers.randomOrNull()?.id
+        AutoConnectType.LOWEST_DELAY -> servers
+            .mapNotNull { s -> pings[s.id]?.takeIf { it > 0 }?.let { s to it } }
+            .minByOrNull { it.second }?.first?.id
+            ?: servers.firstOrNull()?.id
+        AutoConnectType.LASTUSED -> servers.firstOrNull()?.id
     }
 
     fun coreVersion(): String = runCatching { Libv2ray.checkVersionX() }.getOrDefault("—")

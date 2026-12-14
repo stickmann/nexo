@@ -13,15 +13,7 @@ import java.net.URL
 
 class FetchResult(
     val servers: List<ServerProfile>,
-    val title: String?,
-    val upload: Long,
-    val download: Long,
-    val total: Long,
-    val expire: Long,
-    val updateIntervalHours: Int,
-    val supportUrl: String,
-    val announce: String,
-    val webPageUrl: String = "",
+    val meta: SubscriptionMeta,
 )
 
 /** Сервер подписки ответил кодом, отличным от 2xx. */
@@ -45,8 +37,9 @@ object SubscriptionFetcher {
         url: String,
         subId: String,
         userAgent: String,
+        requestTimeoutSec: Int = 0,
     ): FetchResult = withContext(Dispatchers.IO) {
-        val conn = openConnection(context, url, userAgent)
+        val conn = openConnection(context, url, userAgent, requestTimeoutSec)
         try {
             val code = conn.responseCode
             if (code !in 200..299) throw SubscriptionHttpException(code)
@@ -58,33 +51,15 @@ object SubscriptionFetcher {
                 String(readBounded(input, MAX_RESPONSE_BYTES), Charsets.UTF_8)
             }
 
-            val headers = mutableMapOf<String, String>()
+            val httpHeaders = mutableMapOf<String, String>()
             conn.headerFields.forEach { (k, v) ->
-                if (k != null && v.isNotEmpty()) headers[k.lowercase()] = v.first()
+                if (k != null && v.isNotEmpty()) httpHeaders[k] = v.first()
             }
-            LinkParser.decodeMaybeBase64(body).lineSequence()
-                .filter { it.startsWith("#") && it.contains(':') }
-                .forEach {
-                    val key = it.removePrefix("#").substringBefore(':').trim().lowercase()
-                    headers.putIfAbsent(key, it.substringAfter(':').trim())
-                }
-
-            val info = parseUserInfo(headers["subscription-userinfo"].orEmpty())
+            val meta = MetaParams.parse(mergeMeta(httpHeaders, body))
             val servers = LinkParser.parseManyLimited(body, subId, MAX_PROFILES)
             if (servers.isEmpty()) throw EmptySubscriptionException()
 
-            FetchResult(
-                servers = servers,
-                title = headers["profile-title"]?.let(::decodeTitle)?.takeIf { it.isNotBlank() },
-                upload = info["upload"] ?: 0,
-                download = info["download"] ?: 0,
-                total = info["total"] ?: 0,
-                expire = info["expire"] ?: 0,
-                updateIntervalHours = headers["profile-update-interval"]?.trim()?.toIntOrNull() ?: 0,
-                supportUrl = headers["support-url"].orEmpty(),
-                announce = headers["announce"]?.let(::decodeTitle).orEmpty(),
-                webPageUrl = renewalUrl(headers),
-            )
+            FetchResult(servers = servers, meta = meta)
         } finally {
             conn.disconnect()
         }
@@ -114,6 +89,7 @@ object SubscriptionFetcher {
         context: Context,
         rawUrl: String,
         userAgent: String,
+        requestTimeoutSec: Int,
     ): HttpURLConnection {
         val initial = URL(rawUrl)
         validateHttpUrl(initial)
@@ -123,7 +99,7 @@ object SubscriptionFetcher {
             val conn = current.openConnection() as? HttpURLConnection
                 ?: error("Unsupported subscription URL")
             conn.connectTimeout = 15_000
-            conn.readTimeout = 20_000
+            conn.readTimeout = if (requestTimeoutSec > 0) requestTimeoutSec * 1000 else 20_000
             conn.instanceFollowRedirects = false
             conn.setRequestProperty("User-Agent", userAgent.ifBlank { defaultUserAgent() })
             conn.setRequestProperty("Accept", "*/*")
@@ -210,6 +186,23 @@ object SubscriptionFetcher {
         listOf("profile-shop-page-url", "profile-web-page-url")
             .firstNotNullOfOrNull { headers[it]?.trim()?.takeIf(String::isNotEmpty) }
             .orEmpty()
+
+    /**
+     * Объединяет параметры подписки из HTTP-заголовков и тела (строки `#ключ: значение`).
+     * Приоритет как в Happ: значение из тела подписки важнее заголовка — если панель прислала
+     * параметр и в заголовке, и в теле, побеждает значение из тела.
+     */
+    internal fun mergeMeta(httpHeaders: Map<String, String>, body: String): Map<String, String> {
+        val merged = HashMap<String, String>()
+        httpHeaders.forEach { (k, v) -> merged[k.lowercase()] = v }
+        LinkParser.decodeMaybeBase64(body).lineSequence()
+            .filter { it.startsWith("#") && it.contains(':') }
+            .forEach { line ->
+                val key = line.removePrefix("#").substringBefore(':').trim().lowercase()
+                merged[key] = line.substringAfter(':').trim()
+            }
+        return merged
+    }
 
     fun defaultName(url: String): String =
         runCatching { Uri.parse(url).host }.getOrNull() ?: "Подписка"
