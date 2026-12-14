@@ -80,7 +80,7 @@ started=""
 for attempt in 1 2; do
   tap 'content-desc="Подключить"'
   for _ in $(seq 1 45); do
-    if adb logcat -d | grep -q "Starting core successfully"; then started=1; break; fi
+    if adb logcat -d | grep -qE "Starting core successfully|Started successfully|Xray [0-9.]+ started"; then started=1; break; fi
     if adb logcat -d | grep -q "NexoVpn.*start failed"; then echo "✗ ядро не запустилось"; dump_state; exit 1; fi
     sleep 1
   done

@@ -44,4 +44,35 @@ class SubscriptionMetaTest {
     fun usedTraffic() {
         assertEquals(30L, Subscription(name = "s", url = "u", upload = 10, download = 20).used)
     }
+
+    @Test
+    fun bodyValueOverridesHeaderValue() {
+        val merged = SubscriptionFetcher.mergeMeta(
+            httpHeaders = mapOf(
+                "profile-title" to "Заголовок",
+                "support-url" to "https://header.example",
+            ),
+            body = "#profile-title: Тело\nvless://b831381d-6324-4d53-ad4f-8cda48b30811@s.example:443#S",
+        )
+        assertEquals("Тело", merged["profile-title"])
+        assertEquals("https://header.example", merged["support-url"])
+    }
+
+    @Test
+    fun headerUsedWhenBodyHasNoValue() {
+        val merged = SubscriptionFetcher.mergeMeta(
+            httpHeaders = mapOf("announce" to "Привет"),
+            body = "vless://b831381d-6324-4d53-ad4f-8cda48b30811@s.example:443#S",
+        )
+        assertEquals("Привет", merged["announce"])
+    }
+
+    @Test
+    fun metaKeysAreCaseInsensitiveAndValuesTrimmed() {
+        val merged = SubscriptionFetcher.mergeMeta(
+            httpHeaders = mapOf("Profile-Title" to "Из заголовка"),
+            body = "#profile-title:  Мой VPN  \nvless://b831381d-6324-4d53-ad4f-8cda48b30811@s.example:443#S",
+        )
+        assertEquals("Мой VPN", merged["profile-title"])
+    }
 }

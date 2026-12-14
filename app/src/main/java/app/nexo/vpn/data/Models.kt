@@ -69,6 +69,17 @@ data class Subscription(
     val announce: String = "",
     /** Страница продления/оплаты: заголовок profile-shop-page-url, иначе profile-web-page-url. */
     val webPageUrl: String = "",
+    /** Сортировка серверов (subscription-sort-type / subscriptions-sort-type), как в Happ. */
+    val sortType: ServerSort = ServerSort.WITHOUT,
+    val autoConnect: Boolean = false,
+    val autoConnectType: AutoConnectType = AutoConnectType.LASTUSED,
+    val pingType: PingType = PingType.PROXY,
+    val proxyPingMode: ProxyPingMode = ProxyPingMode.DEFAULT,
+    val proxyPingTimeoutSec: Int = 0,
+    val preferredIpType: PreferredIpType = PreferredIpType.AUTO,
+    val muxQuic: MuxQuic = MuxQuic.REJECT,
+    val requestTimeoutSec: Int = 0,
+    val routingEnabled: Boolean = true,
 ) {
     val used: Long get() = upload + download
 }

@@ -64,6 +64,7 @@ import androidx.compose.ui.unit.sp
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.nexo.vpn.data.ServerProfile
+import app.nexo.vpn.data.ServerSort
 import app.nexo.vpn.data.Store
 import app.nexo.vpn.data.SubscriptionFetcher
 import com.journeyapps.barcodescanner.ScanContract
@@ -133,7 +134,12 @@ fun ServersScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
             ) {
                 val groups = state.subscriptions.map { it.id to it.name } + (null to "Добавленные вручную")
                 groups.forEach { (subId, title) ->
-                    val list = state.servers.filter { it.subId == subId }
+                    val sub = state.subscriptions.firstOrNull { it.id == subId }
+                    val list = sortServers(
+                        state.servers.filter { it.subId == subId },
+                        sub?.sortType ?: ServerSort.WITHOUT,
+                        pings,
+                    )
                     if (list.isEmpty() && subId == null) return@forEach
                     item(key = "h_$subId") {
                         GroupHeader(
@@ -215,6 +221,17 @@ private fun GroupHeader(
         )
     }
 }
+
+/** Сортировка серверов внутри группы по параметру подписки; недоступные/непроверенные — в конец. */
+private fun sortServers(list: List<ServerProfile>, sort: ServerSort, pings: Map<String, Long>): List<ServerProfile> =
+    when (sort) {
+        ServerSort.WITHOUT -> list
+        ServerSort.ALPHABET -> list.sortedBy { it.remark.lowercase() }
+        ServerSort.PING -> list.sortedBy { s ->
+            val p = pings[s.id]
+            if (p == null || p < 0) Long.MAX_VALUE else p
+        }
+    }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable

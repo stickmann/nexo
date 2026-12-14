@@ -1,6 +1,7 @@
 package app.nexo.vpn.core
 
 import app.nexo.vpn.data.AppSettings
+import app.nexo.vpn.data.MuxQuic
 import app.nexo.vpn.data.Protocol
 import app.nexo.vpn.data.RoutingMode
 import app.nexo.vpn.data.ServerProfile
@@ -23,7 +24,7 @@ object XrayConfigBuilder {
     /** Заблокированные в РФ СМИ из той же базы — всегда через VPN, даже если они в зоне .ru. */
     private val ruBlocked = listOf("geosite:category-media-ru-blocked")
 
-    fun build(p: ServerProfile, s: AppSettings, geoAvailable: Boolean): String {
+    fun build(p: ServerProfile, s: AppSettings, geoAvailable: Boolean, muxQuic: MuxQuic = MuxQuic.REJECT): String {
         val routing = if (s.routing == RoutingMode.BYPASS_RU && !geoAvailable) RoutingMode.BYPASS_LAN else s.routing
 
         val inbounds = JSONArray()
@@ -49,7 +50,7 @@ object XrayConfigBuilder {
             )
 
         val outbounds = JSONArray()
-            .put(outbound(p, s))
+            .put(outbound(p, s, muxQuic))
             .put(
                 // Xray 26 по умолчанию не пускает freedom к локальным адресам. На устройстве
                 // пользователя это нужно: режим «обход локальных сетей» (роутер, NAS, принтер).
@@ -111,7 +112,7 @@ object XrayConfigBuilder {
             .put("outbounds", JSONArray().put(outbound(p, s.copy(mux = false))))
             .toString()
 
-    fun outbound(p: ServerProfile, s: AppSettings): JSONObject {
+    fun outbound(p: ServerProfile, s: AppSettings, muxQuic: MuxQuic = MuxQuic.REJECT): JSONObject {
         val o = JSONObject().put("tag", "proxy")
         when (p.protocol) {
             Protocol.VLESS -> o.put("protocol", "vless").put(
@@ -153,7 +154,10 @@ object XrayConfigBuilder {
         }
         o.put("streamSettings", stream(p))
         if (s.mux && p.flow.isBlank()) {
-            o.put("mux", JSONObject().put("enabled", true).put("concurrency", 8))
+            o.put("mux", JSONObject()
+                .put("enabled", true)
+                .put("concurrency", 8)
+                .put("xudpProxyUDP443", muxQuicValue(muxQuic)))
         }
         return o
     }
@@ -213,4 +217,11 @@ object XrayConfigBuilder {
     }
 
     private fun arr(vararg v: String) = JSONArray(v.toList())
+
+    /** mux-quic (reject/allow/skip) → Xray mux.xudpProxyUDP443. */
+    private fun muxQuicValue(q: MuxQuic): String = when (q) {
+        MuxQuic.REJECT -> "reject"
+        MuxQuic.ALLOW -> "allow"
+        MuxQuic.SKIP -> "skip"
+    }
 }

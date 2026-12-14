@@ -21,6 +21,7 @@ import app.nexo.vpn.R
 import app.nexo.vpn.core.Geo
 import app.nexo.vpn.core.XrayConfigBuilder
 import app.nexo.vpn.data.AppSettings
+import app.nexo.vpn.data.MuxQuic
 import app.nexo.vpn.data.PerAppMode
 import app.nexo.vpn.data.PerAppPolicy
 import app.nexo.vpn.data.Store
@@ -144,7 +145,8 @@ class NexoVpnService : VpnService() {
                     // Geo.prepare() is asynchronous; wait for a complete, verified install before
                     // building a geoip-based routing config.
                     val geoAvailable = Geo.ensurePrepared(this@NexoVpnService)
-                    val config = XrayConfigBuilder.build(profile, settings, geoAvailable)
+                    val sub = profile.subId?.let { id -> Store.state.value.subscriptions.firstOrNull { it.id == id } }
+                    val config = XrayConfigBuilder.build(profile, settings, geoAvailable, sub?.muxQuic ?: MuxQuic.REJECT)
                     val core = Libv2ray.newCoreController(callback)
                     controller = core
                     core.startLoop(config, pfd.fd)
