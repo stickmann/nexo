@@ -85,7 +85,7 @@ object SubscriptionFetcher {
             val meta = MetaParams.parse(mergeMeta(httpHeaders, body))
             var servers = LinkParser.parseManyLimited(body, subId, MAX_PROFILES)
             if (servers.isEmpty()) {
-                servers = listOfNotNull(LinkParser.parseCustomConfig(body, subId))
+                servers = LinkParser.parseCustomConfigs(body, subId, MAX_PROFILES)
             }
             if (servers.isEmpty()) throw EmptySubscriptionException()
 

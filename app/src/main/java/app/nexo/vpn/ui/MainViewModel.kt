@@ -300,11 +300,9 @@ class MainViewModel(
                             subInfoButtonText = r.meta.subInfoButtonText, subInfoButtonLink = r.meta.subInfoButtonLink,
                             subExpire = r.meta.subExpire, subExpireButtonLink = r.meta.subExpireButtonLink,
                             excludeRoutes = r.meta.excludeRoutes,
-                            autoSwitchOnWifi = r.meta.autoSwitchOnWifi,
-                            autoSwitchOnWifiTimeoutMin = r.meta.autoSwitchOnWifiTimeoutMin,
-                            dontUseFilter = r.meta.dontUseFilter,
                             perAppMode = r.meta.perAppMode,
                             perAppPackages = r.meta.perAppPackages,
+                            perAppPackagesAdd = r.meta.perAppPackagesAdd,
                             xrayTunMtu = r.meta.xrayTunMtu,
                         )
                     },

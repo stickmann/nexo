@@ -75,7 +75,7 @@ app/src/main/java/app/nexo/vpn/
 ├── data/
 │   ├── Models.kt               сервер, подписка, настройки, политика кнопки продления
 │   ├── Store.kt                хранение состояния (JSON через AtomicFile, с восстановлением при сбое)
-│   ├── LinkParser.kt           vless:// vmess:// trojan:// ss:// + base64-подписки
+│   ├── LinkParser.kt           vless vmess trojan ss socks wireguard hysteria2, JSON-конфиги
 │   ├── SubscriptionFetcher.kt  загрузка подписок (HTTPS, лимиты, перенаправления)
 │   ├── SubscriptionMeta.kt     параметры подписки от провайдера
 │   └── MetaParams.kt           разбор параметров из заголовков и тела подписки

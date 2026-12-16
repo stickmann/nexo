@@ -2,9 +2,12 @@ package app.nexo.vpn.data
 
 import android.net.Uri
 import android.util.Base64
+import org.json.JSONArray
 import org.json.JSONObject
+import java.nio.ByteBuffer
+import java.nio.charset.CodingErrorAction
 
-/** Разбор ссылок vless://, vmess://, trojan://, ss:// и содержимого подписок. */
+/** Разбор ссылок vless://, vmess://, trojan://, ss://, socks://, wireguard://, hysteria2:// и подписок. */
 object LinkParser {
 
     fun parseMany(text: String, subId: String? = null): List<ServerProfile> =
@@ -112,23 +115,38 @@ object LinkParser {
             if (i < 0) kv to "" else kv.substring(0, i) to Uri.decode(kv.substring(i + 1))
         }
 
-    /** Фрагмент ссылки `title?serverDescription=...` → (title, описание). */
+    /**
+     * Фрагмент ссылки `title?serverDescription=...` → (title, описание). Отделяем только этот
+     * параметр: знак «?» в обычном имени сервера («Есть вопросы?») имя не обрезает.
+     */
     private fun splitFragment(fragment: String): Pair<String, String> {
-        val q = fragment.indexOf('?')
-        if (q < 0) return fragment.trim() to ""
-        val title = fragment.substring(0, q).trim()
-        val query = parseQuery(fragment.substring(q + 1))
-        val desc = listOf("serverDescription", "serverdescription")
-            .firstNotNullOfOrNull { query[it] }
-            ?.let(::decodeServerDescription)
-            .orEmpty()
-        return title to desc
+        val marker = Regex("""\?serverdescription=""", RegexOption.IGNORE_CASE).find(fragment)
+            ?: return fragment.trim() to ""
+        val title = fragment.substring(0, marker.range.first).trim()
+        val raw = fragment.substring(marker.range.last + 1).substringBefore('&')
+        return title to decodeServerDescription(raw).trim()
     }
 
-    /** serverDescription может прийти base64 (как в Happ) или обычным текстом. */
-    private fun decodeServerDescription(s: String): String {
-        val decoded = runCatching { base64(s) }.getOrNull()
-        return decoded?.takeIf { it.all { c -> c.code >= 0x20 || c == '\n' } } ?: s
+    /**
+     * serverDescription может прийти в base64 (как в Happ) или обычным текстом. Декодируем, только
+     * если строка похожа на base64 и результат — корректный UTF-8 без управляющих символов:
+     * иначе обычное слово вроде «test» превратилось бы в мусор.
+     */
+    internal fun decodeServerDescription(s: String): String {
+        val v = s.trim()
+        if (v.length < 4 || !Regex("""^[A-Za-z0-9+/_-]+={0,2}$""").matches(v)) return v
+        val bytes = runCatching {
+            val norm = v.replace('-', '+').replace('_', '/').trimEnd('=')
+            Base64.decode(norm + "=".repeat((4 - norm.length % 4) % 4), Base64.DEFAULT)
+        }.getOrNull() ?: return v
+        val text = runCatching {
+            Charsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+                .decode(ByteBuffer.wrap(bytes)).toString()
+        }.getOrNull() ?: return v
+        val clean = text.isNotBlank() && text.all { it == '\n' || !it.isISOControl() }
+        return if (clean) text else v
     }
 
     private fun parseStandard(link: String, protocol: Protocol, subId: String?): ServerProfile {
@@ -233,6 +251,11 @@ object LinkParser {
     private fun parseSocks(link: String, subId: String?): ServerProfile {
         val p = split(link)
         val (title, description) = splitFragment(p.fragment)
+        // v2rayN кодирует «логин:пароль» в base64: socks://dXNlcjpwYXNz@host:port
+        val userInfo = when {
+            p.user.isEmpty() || ':' in p.user -> p.user
+            else -> runCatching { base64(p.user) }.getOrNull()?.takeIf { ':' in it } ?: p.user
+        }
         return ServerProfile(
             subId = subId,
             remark = title.ifBlank { "${p.host}:${p.port}" },
@@ -240,15 +263,17 @@ object LinkParser {
             protocol = Protocol.SOCKS,
             address = p.host,
             port = p.port,
-            secret = p.user.substringAfter(':', ""),
-            socksUser = p.user.substringBefore(':'),
+            secret = userInfo.substringAfter(':', ""),
+            socksUser = userInfo.substringBefore(':'),
             network = "tcp",
             rawLink = link,
         )
     }
 
+    /** wireguard://<приватный ключ>@host:port?publickey=..&address=..&reserved=..&mtu=..#имя */
     private fun parseWireGuard(link: String, subId: String?): ServerProfile {
         val p = split(link)
+        val q = p.query.mapKeys { it.key.lowercase() }
         val (title, description) = splitFragment(p.fragment)
         return ServerProfile(
             subId = subId,
@@ -257,14 +282,20 @@ object LinkParser {
             protocol = Protocol.WIREGUARD,
             address = p.host,
             port = p.port,
-            secret = p.user,
-            publicKey = p.query["publickey"] ?: p.query["publicKey"].orEmpty(),
+            secret = p.user.ifBlank { q["privatekey"].orEmpty() },
+            publicKey = q["publickey"].orEmpty(),
+            wgPreSharedKey = (q["presharedkey"] ?: q["psk"]).orEmpty(),
+            wgAddress = (q["address"] ?: q["ip"]).orEmpty(),
+            wgReserved = q["reserved"].orEmpty(),
+            wgMtu = q["mtu"]?.toIntOrNull()?.takeIf { it in 1280..1500 } ?: 0,
             rawLink = link,
         )
     }
 
+    /** hysteria2://<auth>@host:port/?sni=..&obfs=salamander&obfs-password=..&pinSHA256=..#имя */
     private fun parseHysteria2(link: String, subId: String?): ServerProfile {
         val p = split(link)
+        val q = p.query.mapKeys { it.key.lowercase() }
         val (title, description) = splitFragment(p.fragment)
         return ServerProfile(
             subId = subId,
@@ -274,28 +305,44 @@ object LinkParser {
             address = p.host,
             port = p.port,
             secret = p.user,
-            sni = p.query["sni"].orEmpty(),
-            allowInsecure = p.query["insecure"] in setOf("1", "true"),
-            security = p.query["obfs"].orEmpty(),
-            obfsPassword = p.query["obfs-password"].orEmpty(),
+            sni = q["sni"].orEmpty(),
+            alpn = q["alpn"].orEmpty(),
+            tls = "tls",
+            pinnedCertSha256 = q["pinsha256"].orEmpty(),
+            allowInsecure = q["insecure"] in setOf("1", "true"),
+            security = q["obfs"].orEmpty().lowercase(),
+            obfsPassword = q["obfs-password"].orEmpty(),
             rawLink = link,
         )
     }
 
-    /** Подписка целиком является JSON-конфигом Xray, а не списком ссылок. */
-    fun parseCustomConfig(body: String, subId: String? = null): ServerProfile? {
+    /**
+     * Подписка — готовый JSON-конфиг Xray (один объект или массив объектов, как в v2rayN/Happ),
+     * а не список ссылок. Берём только конфиги с непустыми outbounds; входы приложение
+     * подставит своё (см. XrayConfigBuilder).
+     */
+    fun parseCustomConfigs(body: String, subId: String? = null, limit: Int = Int.MAX_VALUE): List<ServerProfile> {
         val trimmed = body.trim()
-        if (!trimmed.startsWith("{")) return null
-        return runCatching {
-            JSONObject(trimmed)
-            ServerProfile(
-                subId = subId,
-                remark = "Custom JSON",
-                protocol = Protocol.CUSTOM,
-                address = "",
-                port = 0,
-                customConfig = trimmed,
-            )
-        }.getOrNull()
+        val configs: List<JSONObject> = runCatching {
+            when {
+                trimmed.startsWith("{") -> listOf(JSONObject(trimmed))
+                trimmed.startsWith("[") -> JSONArray(trimmed).let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) } }
+                else -> emptyList()
+            }
+        }.getOrDefault(emptyList())
+        return configs
+            .filter { (it.optJSONArray("outbounds")?.length() ?: 0) > 0 }
+            .take(limit)
+            .mapIndexed { i, c ->
+                val remark = c.optString("remarks").trim()
+                ServerProfile(
+                    subId = subId,
+                    remark = remark.ifBlank { if (configs.size > 1) "Custom JSON ${i + 1}" else "Custom JSON" },
+                    protocol = Protocol.CUSTOM,
+                    address = "",
+                    port = 0,
+                    customConfig = c.toString(),
+                )
+            }
     }
 }

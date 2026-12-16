@@ -61,5 +61,7 @@ class SubscriptionUpdatePolicyTest {
     @Test
     fun resolveUrlChangeRejectsInvalidUrl() {
         assertNull(SubscriptionUpdatePolicy.resolveUrlChange("https://example.com/sub", "not-a-url", ""))
+        assertNull(SubscriptionUpdatePolicy.resolveUrlChange("https://example.com/sub", "", "evil.com/x?"))
+        assertNull(SubscriptionUpdatePolicy.resolveUrlChange("https://example.com/sub", "", "user@evil.com"))
     }
 }

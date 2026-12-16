@@ -231,46 +231,52 @@ private fun SubscriptionCard(sub: Subscription, onRenew: (android.content.Contex
     }
 }
 
+/**
+ * Сообщения провайдера: sub-expire (скоро закончится) и sub-info-* (произвольный текст с кнопкой).
+ * Ссылки открываются только https/tg, как у кнопки продления. Если основная кнопка «Продлить
+ * подписку» уже есть, своей кнопки у уведомления о сроке нет — чтобы не было двух одинаковых.
+ */
 @Composable
 private fun SubInfoBlock(sub: Subscription, context: android.content.Context) {
-    val daysLeft = if (sub.expire > 0) (sub.expire * 1000 - System.currentTimeMillis()) / 86_400_000L else Long.MAX_VALUE
-    val showExpire = sub.subExpire && sub.expire > 0 && daysLeft <= 3
+    val leftMs = sub.expire * 1000 - System.currentTimeMillis()
+    val showExpire = sub.subExpire && sub.expire > 0 && leftMs < 3 * 86_400_000L
     val open = { link: String -> runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link))) } }
     if (showExpire) {
-        Spacer(Modifier.height(10.dp))
-        Column(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Amber.copy(alpha = 0.15f)).padding(12.dp),
-        ) {
-            Text(
-                if (daysLeft < 0) "Подписка закончилась!" else "Подписка заканчивается через ${(daysLeft + 1).coerceAtMost(3)} дн.",
-                color = Amber, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
-            )
-            if (sub.subExpireButtonLink.isNotBlank()) {
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    "Продлить", color = Amber, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.clickable { open(sub.subExpireButtonLink) },
-                )
-            }
-        }
+        val link = RenewalPolicy.safeUrl(sub.subExpireButtonLink)
+            ?.takeIf { RenewalPolicy.safeUrl(sub.webPageUrl) == null }
+        InfoBox(
+            text = if (leftMs < 0) "Подписка закончилась" else "Подписка скоро закончится",
+            color = Amber, bold = true,
+            buttonText = link?.let { "Продлить" }, onButton = { link?.let(open) },
+        )
     } else if (sub.subInfoText.isNotBlank()) {
-        Spacer(Modifier.height(10.dp))
-        val infoColor = when (sub.subInfoColor.lowercase()) {
+        val color = when (sub.subInfoColor.lowercase()) {
             "red" -> Red
             "green" -> Green
             else -> Accent
         }
-        Column(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(infoColor.copy(alpha = 0.12f)).padding(12.dp),
-        ) {
-            Text(sub.subInfoText, color = infoColor, fontSize = 13.sp)
-            if (sub.subInfoButtonText.isNotBlank() && sub.subInfoButtonLink.isNotBlank()) {
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    sub.subInfoButtonText, color = infoColor, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.clickable { open(sub.subInfoButtonLink) },
-                )
-            }
+        val link = RenewalPolicy.safeUrl(sub.subInfoButtonLink)
+        InfoBox(
+            text = sub.subInfoText, color = color, bold = false,
+            buttonText = sub.subInfoButtonText.takeIf { it.isNotBlank() && link != null },
+            onButton = { link?.let(open) },
+        )
+    }
+}
+
+@Composable
+private fun InfoBox(text: String, color: Color, bold: Boolean, buttonText: String?, onButton: () -> Unit) {
+    Spacer(Modifier.height(10.dp))
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(color.copy(alpha = 0.14f)).padding(12.dp),
+    ) {
+        Text(text, color = color, fontSize = 13.sp, fontWeight = if (bold) FontWeight.SemiBold else FontWeight.Normal)
+        if (buttonText != null) {
+            Spacer(Modifier.height(4.dp))
+            Text(
+                buttonText, color = color, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.clickable(onClick = onButton),
+            )
         }
     }
 }

@@ -1,5 +1,7 @@
 package app.nexo.vpn.data
 
+import app.nexo.vpn.core.XrayConfigBuilder
+
 /**
  * Табличный разбор параметров подписки.
  *
@@ -37,11 +39,9 @@ internal object MetaParams {
         var newUrl = ""
         var newDomain = ""
         var excludeRoutes: List<String> = emptyList()
-        var autoSwitchOnWifi = AutoSwitchOnWifi.DISABLED
-        var autoSwitchOnWifiTimeoutMin = 1
-        var dontUseFilter = false
         var perAppMode: PerAppMode? = null
         var perAppPackages: List<String>? = null
+        var perAppPackagesAdd: List<String> = emptyList()
         var xrayTunMtu: Int? = null
     }
 
@@ -78,12 +78,6 @@ internal object MetaParams {
         "allow" to MuxQuic.ALLOW,
         "skip" to MuxQuic.SKIP,
     )
-    private val autoSwitchValues = mapOf(
-        "disabled" to AutoSwitchOnWifi.DISABLED,
-        "push" to AutoSwitchOnWifi.PUSH,
-        "switch" to AutoSwitchOnWifi.SWITCH,
-        "switch_push" to AutoSwitchOnWifi.SWITCH_PUSH,
-    )
     private val perAppModes = mapOf(
         "off" to PerAppMode.OFF,
         "on" to PerAppMode.PROXY_ONLY,
@@ -95,6 +89,9 @@ internal object MetaParams {
 
     /** Таймауты в секундах: вне диапазона 5–15 считается «не задан» (0). */
     private fun timeoutSec(raw: String): Int = raw.trim().toIntOrNull()?.takeIf { it in 5..15 } ?: 0
+
+    private val packageName = Regex("""^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$""")
+    private fun isPackageName(v: String) = packageName.matches(v)
 
     /** Список значений через запятую/пробел/точку с запятой. */
     private fun tokenList(raw: String): List<String> =
@@ -138,26 +135,19 @@ internal object MetaParams {
         Field(listOf("sub-expire-button-link")) { b, raw -> b.subExpireButtonLink = raw.trim() },
         Field(listOf("new-url")) { b, raw -> b.newUrl = raw.trim() },
         Field(listOf("new-domain")) { b, raw -> b.newDomain = raw.trim() },
-        Field(listOf("exclude-routes-set")) { b, raw -> b.excludeRoutes = tokenList(raw) },
+        // Только IP/подсети: одна кривая запись (домен, опечатка) не дала бы ядру запуститься.
+        Field(listOf("exclude-routes-set")) { b, raw -> b.excludeRoutes = tokenList(raw).filter(XrayConfigBuilder::isIpOrCidr) },
         Field(listOf("exclude-routes")) { b, raw ->
-            if (b.excludeRoutes.isEmpty()) b.excludeRoutes = tokenList(raw)
+            if (b.excludeRoutes.isEmpty()) b.excludeRoutes = tokenList(raw).filter(XrayConfigBuilder::isIpOrCidr)
         },
-        Field(listOf("autoswitch-on-wifi")) { b, raw ->
-            autoSwitchValues[raw.trim().lowercase()]?.let { b.autoSwitchOnWifi = it }
-        },
-        Field(listOf("autoswitch-on-wifi-timeout")) { b, raw ->
-            b.autoSwitchOnWifiTimeoutMin = raw.trim().toIntOrNull()?.takeIf { it in 1..20 } ?: 1
-        },
-        Field(listOf("dont-use-filter")) { b, raw -> b.dontUseFilter = bool(raw) },
         Field(listOf("per-app-proxy-mode")) { b, raw ->
             perAppModes[raw.trim().lowercase()]?.let { b.perAppMode = it }
         },
-        Field(listOf("per-app-proxy-list-set")) { b, raw -> b.perAppPackages = tokenList(raw) },
-        Field(listOf("per-app-proxy-list-add")) { b, raw ->
-            if (b.perAppPackages == null) b.perAppPackages = tokenList(raw)
-        },
+        Field(listOf("per-app-proxy-list-set")) { b, raw -> b.perAppPackages = tokenList(raw).filter(::isPackageName) },
+        Field(listOf("per-app-proxy-list-add")) { b, raw -> b.perAppPackagesAdd = tokenList(raw).filter(::isPackageName) },
         Field(listOf("xray-tun-mtu")) { b, raw ->
-            b.xrayTunMtu = raw.trim().toIntOrNull()?.takeIf { it in 68..65535 }
+            // Меньше 1280 ломает IPv6 и многие сайты; больше 9000 Android не примет.
+            b.xrayTunMtu = raw.trim().toIntOrNull()?.takeIf { it in 1280..9000 }
         },
     )
 
@@ -199,11 +189,9 @@ internal object MetaParams {
             newUrl = b.newUrl,
             newDomain = b.newDomain,
             excludeRoutes = b.excludeRoutes,
-            autoSwitchOnWifi = b.autoSwitchOnWifi,
-            autoSwitchOnWifiTimeoutMin = b.autoSwitchOnWifiTimeoutMin,
-            dontUseFilter = b.dontUseFilter,
             perAppMode = b.perAppMode,
             perAppPackages = b.perAppPackages,
+            perAppPackagesAdd = b.perAppPackagesAdd,
             xrayTunMtu = b.xrayTunMtu,
         )
     }

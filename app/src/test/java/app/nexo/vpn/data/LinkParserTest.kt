@@ -57,6 +57,29 @@ class LinkParserTest {
     }
 
     @Test
+    fun serverDescriptionPlainWordNotDecodedAsBase64() {
+        // «test» и «Germany1» формально похожи на base64, но декодируются в мусор — оставляем как есть
+        listOf("test", "Germany1", "Fast").forEach { word ->
+            val p = LinkParser.parse("vless://$uuid@s.example.com:443?type=tcp#S?serverDescription=$word")!!
+            assertEquals(word, p.serverDescription)
+        }
+    }
+
+    @Test
+    fun questionMarkInNameIsKept() {
+        val p = LinkParser.parse("vless://$uuid@s.example.com:443?type=tcp#Как дела?")!!
+        assertEquals("Как дела?", p.remark)
+        assertEquals("", p.serverDescription)
+    }
+
+    @Test
+    fun socksBase64UserInfo() {
+        val p = LinkParser.parse("socks://${b64("user1:pass2")}@proxy.example.com:1080#S")!!
+        assertEquals("user1", p.socksUser)
+        assertEquals("pass2", p.secret)
+    }
+
+    @Test
     fun socksParse() {
         val p = LinkParser.parse("socks://user1:pass2@proxy.example.com:1080#SOCKS US")!!
         assertEquals(Protocol.SOCKS, p.protocol)
@@ -91,15 +114,27 @@ class LinkParserTest {
         assertEquals(true, p.allowInsecure)
         assertEquals("salamander", p.security)
         assertEquals("obs123", p.obfsPassword)
+        assertEquals("tls", p.tls)
+        assertEquals("Hysteria2 · QUIC", p.summary)
     }
 
     @Test
     fun customConfigParse() {
-        val json = """{"outbounds":[{"protocol":"freedom"}]}"""
-        val p = LinkParser.parseCustomConfig(json)!!
+        val json = """{"remarks":"Мой конфиг","outbounds":[{"protocol":"freedom"}]}"""
+        val p = LinkParser.parseCustomConfigs(json).single()
         assertEquals(Protocol.CUSTOM, p.protocol)
-        assertEquals(json, p.customConfig)
-        assertNull(LinkParser.parseCustomConfig("vless://abc"))
+        assertEquals("Мой конфиг", p.remark)
+        assertTrue(LinkParser.parseCustomConfigs("vless://abc").isEmpty())
+        // без outbounds это не конфиг Xray
+        assertTrue(LinkParser.parseCustomConfigs("""{"foo":1}""").isEmpty())
+    }
+
+    @Test
+    fun customConfigArray() {
+        val json = """[{"remarks":"A","outbounds":[{"protocol":"freedom"}]},{"outbounds":[{"protocol":"freedom"}]},{"x":1}]"""
+        val list = LinkParser.parseCustomConfigs(json)
+        assertEquals(listOf("A", "Custom JSON 2"), list.map { it.remark })
+        assertEquals(1, LinkParser.parseCustomConfigs(json, limit = 1).size)
     }
 
     @Test

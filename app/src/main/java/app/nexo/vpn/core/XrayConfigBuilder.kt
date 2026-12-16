@@ -35,7 +35,7 @@ object XrayConfigBuilder {
         excludeRoutes: List<String> = emptyList(),
         tunMtu: Int = 1500,
     ): String {
-        if (p.protocol == Protocol.CUSTOM) return p.customConfig
+        if (p.protocol == Protocol.CUSTOM) return customConfig(p, s, tunMtu)
         val routing = when {
             !routingEnabled -> RoutingMode.GLOBAL
             s.routing == RoutingMode.BYPASS_RU && !geoAvailable -> RoutingMode.BYPASS_LAN
@@ -43,18 +43,7 @@ object XrayConfigBuilder {
         }
 
         val inbounds = JSONArray()
-            .put(
-                JSONObject()
-                    .put("tag", "tun")
-                    .put("protocol", "tun")
-                    .put("settings", JSONObject().put("name", "xray0").put("MTU", tunMtu).put("userLevel", 0))
-                    .put(
-                        "sniffing", JSONObject()
-                            .put("enabled", true)
-                            .put("routeOnly", true)
-                            .put("destOverride", arr("http", "tls", "quic"))
-                    )
-            )
+            .put(tunInbound(tunMtu))
             .put(
                 JSONObject()
                     .put("tag", "socks")
@@ -90,9 +79,13 @@ object XrayConfigBuilder {
         if (!s.ipv6) {
             rules.put(JSONObject().put("type", "field").put("ip", arr("::/0")).put("outboundTag", "block"))
         }
+        // exclude-routes от провайдера идут напрямую в любом режиме, в том числе при «Весь трафик».
+        val excluded = excludeRoutes.filter(::isIpOrCidr).distinct()
+        if (excluded.isNotEmpty()) {
+            rules.put(JSONObject().put("type", "field").put("ip", JSONArray(excluded)).put("outboundTag", "direct"))
+        }
         if (routing != RoutingMode.GLOBAL) {
-            val directCidrs = (privateCidrs + excludeRoutes).distinct()
-            rules.put(JSONObject().put("type", "field").put("ip", JSONArray(directCidrs)).put("outboundTag", "direct"))
+            rules.put(JSONObject().put("type", "field").put("ip", JSONArray(privateCidrs)).put("outboundTag", "direct"))
         }
         if (routing == RoutingMode.BYPASS_RU) {
             rules.put(JSONObject().put("type", "field").put("domain", JSONArray(ruBlocked)).put("outboundTag", "proxy"))
@@ -122,11 +115,69 @@ object XrayConfigBuilder {
     }
 
     /** Минимальный конфиг для замера задержки (Libv2ray.measureOutboundDelay). */
-    fun buildForPing(p: ServerProfile, s: AppSettings): String =
-        JSONObject()
+    fun buildForPing(p: ServerProfile, s: AppSettings): String {
+        if (p.protocol == Protocol.CUSTOM) {
+            // Готовый конфиг провайдера без входов: для замера нужны только его outbounds и routing.
+            return sanitizedCustom(p.customConfig).put("log", JSONObject().put("loglevel", "none")).toString()
+        }
+        return JSONObject()
             .put("log", JSONObject().put("loglevel", "none"))
             .put("outbounds", JSONArray().put(outbound(p, s.copy(mux = false))))
             .toString()
+    }
+
+    private fun tunInbound(mtu: Int): JSONObject = JSONObject()
+        .put("tag", "tun")
+        .put("protocol", "tun")
+        .put("settings", JSONObject().put("name", "xray0").put("MTU", mtu).put("userLevel", 0))
+        .put(
+            "sniffing", JSONObject()
+                .put("enabled", true)
+                .put("routeOnly", true)
+                .put("destOverride", arr("http", "tls", "quic"))
+        )
+
+    /**
+     * Готовый JSON-конфиг из подписки. Входы задаёт только приложение: провайдер мог прописать
+     * socks/http на 0.0.0.0 или api/metrics с портом — это открыло бы прокси и управление ядром
+     * всей локальной сети. Поэтому все входы и слушающие разделы заменяются одним tun-входом.
+     */
+    private fun customConfig(p: ServerProfile, s: AppSettings, tunMtu: Int): String {
+        val c = sanitizedCustom(p.customConfig)
+        c.put("inbounds", JSONArray().put(tunInbound(tunMtu)))
+        if (!c.has("log")) c.put("log", JSONObject().put("loglevel", s.logLevel))
+        return c.toString()
+    }
+
+    private fun sanitizedCustom(raw: String): JSONObject {
+        val c = JSONObject(raw)
+        listOf("inbounds", "api", "metrics", "stats", "reverse").forEach { c.remove(it) }
+        // Правила маршрутизации, привязанные к входам провайдера, больше ни к чему не относятся.
+        c.optJSONObject("routing")?.optJSONArray("rules")?.let { rules ->
+            val kept = JSONArray()
+            for (i in 0 until rules.length()) {
+                val r = rules.optJSONObject(i) ?: continue
+                if (!r.has("inboundTag")) kept.put(r)
+            }
+            c.getJSONObject("routing").put("rules", kept)
+        }
+        return c
+    }
+
+    /** IPv4/IPv6-адрес или подсеть: Xray не запустится, если в правиле ip окажется что-то иное. */
+    fun isIpOrCidr(raw: String): Boolean {
+        val v = raw.trim()
+        val addr = v.substringBefore('/')
+        val prefix: Int? = if ('/' in v) (v.substringAfter('/').toIntOrNull() ?: return false) else null
+        val ipv4 = Regex("""^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$""").matchEntire(addr)
+        if (ipv4 != null) {
+            if (ipv4.groupValues.drop(1).any { it.toInt() > 255 }) return false
+            return prefix == null || prefix in 0..32
+        }
+        val ipv6 = addr.contains(':') && addr.all { it.isDigit() || it in 'a'..'f' || it in 'A'..'F' || it == ':' || it == '.' } &&
+            addr.count { it == ':' } in 2..7 && "::" !in addr.replaceFirst("::", "")
+        return ipv6 && (prefix == null || prefix in 0..128)
+    }
 
     fun outbound(p: ServerProfile, s: AppSettings, muxQuic: MuxQuic = MuxQuic.REJECT): JSONObject {
         val o = JSONObject().put("tag", "proxy")
@@ -170,44 +221,45 @@ object XrayConfigBuilder {
             Protocol.SOCKS -> o.put("protocol", "socks").put(
                 "settings", JSONObject().put(
                     "servers", JSONArray().put(
-                        server(p).put(
-                            "users", JSONArray().put(
-                                JSONObject().put("user", p.socksUser).put("pass", p.secret).put("level", 0)
-                            )
-                        )
+                        server(p).apply {
+                            // Без логина — сервер без авторизации; пустой user Xray не нужен.
+                            if (p.socksUser.isNotBlank()) {
+                                put("users", JSONArray().put(
+                                    JSONObject().put("user", p.socksUser).put("pass", p.secret).put("level", 0)
+                                ))
+                            }
+                        }
                     )
                 )
             )
             Protocol.WIREGUARD -> o.put("protocol", "wireguard").put(
                 "settings", JSONObject()
                     .put("secretKey", p.secret)
+                    .put("address", JSONArray(splitList(p.wgAddress).ifEmpty { listOf("172.16.0.2/32") }))
                     .put(
                         "peers", JSONArray().put(
                             JSONObject()
-                                .put("endpoint", "${p.address}:${p.port}")
+                                .put("endpoint", "${hostForEndpoint(p.address)}:${p.port}")
                                 .put("publicKey", p.publicKey)
                                 .put("allowedIPs", JSONArray(listOf("0.0.0.0/0", "::/0")))
+                                .apply { if (p.wgPreSharedKey.isNotBlank()) put("preSharedKey", p.wgPreSharedKey) }
                         )
                     )
-            )
-            Protocol.HYSTERIA2 -> o.put("protocol", "hysteria2").put(
-                "settings", JSONObject()
-                    .put("address", p.address)
-                    .put("port", p.port)
-                    .put("auth", p.secret)
                     .apply {
-                        if (p.sni.isNotBlank()) put("sni", p.sni)
-                        if (p.allowInsecure) put("insecure", true)
-                        if (p.security == "salamander" && p.obfsPassword.isNotBlank()) {
-                            put("obfs", JSONObject().put("type", "salamander").put("password", p.obfsPassword))
-                        }
+                        if (p.wgMtu > 0) put("mtu", p.wgMtu)
+                        val reserved = splitList(p.wgReserved).mapNotNull { it.toIntOrNull()?.takeIf { b -> b in 0..255 } }
+                        if (reserved.size == 3) put("reserved", JSONArray(reserved))
                     }
+            )
+            // Xray: протокол hysteria (version 2), авторизация и TLS — в streamSettings (см. stream()).
+            Protocol.HYSTERIA2 -> o.put("protocol", "hysteria").put(
+                "settings", server(p).put("version", 2)
             )
             Protocol.CUSTOM -> error("CUSTOM config is handled before outbound()")
         }
-        val noStream = p.protocol == Protocol.WIREGUARD || p.protocol == Protocol.HYSTERIA2
-        if (!noStream) o.put("streamSettings", stream(p))
-        if (!noStream && s.mux && p.flow.isBlank()) {
+        if (p.protocol != Protocol.WIREGUARD) o.put("streamSettings", stream(p))
+        val muxable = p.protocol !in setOf(Protocol.WIREGUARD, Protocol.HYSTERIA2, Protocol.SOCKS)
+        if (muxable && s.mux && p.flow.isBlank()) {
             o.put("mux", JSONObject()
                 .put("enabled", true)
                 .put("concurrency", 8)
@@ -218,7 +270,13 @@ object XrayConfigBuilder {
 
     private fun server(p: ServerProfile) = JSONObject().put("address", p.address).put("port", p.port)
 
+    private fun splitList(v: String) = v.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+
+    /** IPv6-адрес в endpoint пишется в квадратных скобках. */
+    private fun hostForEndpoint(h: String) = if (':' in h && !h.startsWith("[")) "[$h]" else h
+
     private fun stream(p: ServerProfile): JSONObject {
+        if (p.protocol == Protocol.HYSTERIA2) return hysteriaStream(p)
         val network = when (p.network) {
             "splithttp" -> "xhttp"
             "raw", "" -> "tcp"
@@ -266,6 +324,27 @@ object XrayConfigBuilder {
                 .put("publicKey", p.publicKey)
                 .put("shortId", p.shortId)
                 .put("spiderX", p.spiderX))
+        }
+        return ss
+    }
+
+    /** Hysteria 2 в Xray: транспорт hysteria поверх QUIC, TLS обязателен, salamander — через finalmask. */
+    private fun hysteriaStream(p: ServerProfile): JSONObject {
+        val ss = JSONObject()
+            .put("network", "hysteria")
+            .put("hysteriaSettings", JSONObject().put("version", 2).put("auth", p.secret))
+            .put("security", "tls")
+            .put("tlsSettings", JSONObject()
+                .put("serverName", p.sni.ifBlank { p.address })
+                .put("alpn", JSONArray(p.alpn.ifBlank { "h3" }.split(',').map { it.trim() }))
+                .apply {
+                    // insecure=1 из ссылки не переносим: allowInsecure удалён в Xray 26, только pinSHA256.
+                    if (p.pinnedCertSha256.isNotBlank()) put("pinnedPeerCertSha256", p.pinnedCertSha256)
+                })
+        if (p.security == "salamander" && p.obfsPassword.isNotBlank()) {
+            ss.put("finalmask", JSONObject().put("udp", JSONArray().put(
+                JSONObject().put("type", "salamander").put("settings", JSONObject().put("password", p.obfsPassword))
+            )))
         }
         return ss
     }

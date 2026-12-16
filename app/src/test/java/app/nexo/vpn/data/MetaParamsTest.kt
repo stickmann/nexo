@@ -149,23 +149,11 @@ class MetaParamsTest {
             listOf("203.0.113.0/24"),
             MetaParams.parse(mapOf("exclude-routes-set" to "203.0.113.0/24")).excludeRoutes,
         )
-        assertEquals(emptyList<String>(), MetaParams.parse(emptyMap()).excludeRoutes)
-    }
-
-    @Test
-    fun autoSwitchOnWifiParse() {
-        val meta = MetaParams.parse(
-            mapOf(
-                "autoswitch-on-wifi" to "switch_push",
-                "autoswitch-on-wifi-timeout" to "5",
-                "dont-use-filter" to "1",
-            )
+        assertEquals(
+            listOf("1.2.3.4"),
+            MetaParams.parse(mapOf("exclude-routes" to "example.com, 1.2.3.4, 999.1.1.1/8")).excludeRoutes,
         )
-        assertEquals(AutoSwitchOnWifi.SWITCH_PUSH, meta.autoSwitchOnWifi)
-        assertEquals(5, meta.autoSwitchOnWifiTimeoutMin)
-        assertEquals(true, meta.dontUseFilter)
-        // timeout вне диапазона 1–20 -> дефолт 1
-        assertEquals(1, MetaParams.parse(mapOf("autoswitch-on-wifi-timeout" to "99")).autoSwitchOnWifiTimeoutMin)
+        assertEquals(emptyList<String>(), MetaParams.parse(emptyMap()).excludeRoutes)
     }
 
     @Test
@@ -178,6 +166,11 @@ class MetaParamsTest {
         )
         assertEquals(PerAppMode.PROXY_ONLY, meta.perAppMode)
         assertEquals(listOf("com.google.chrome", "com.meta.instagram"), meta.perAppPackages)
+        assertEquals(
+            listOf("org.telegram.messenger"),
+            MetaParams.parse(mapOf("per-app-proxy-list-add" to "org.telegram.messenger, not a package")).perAppPackagesAdd,
+        )
+        assertNull(MetaParams.parse(mapOf("per-app-proxy-list-add" to "org.telegram.messenger")).perAppPackages)
         assertNull(MetaParams.parse(emptyMap()).perAppMode)
         assertNull(MetaParams.parse(emptyMap()).perAppPackages)
     }
@@ -186,6 +179,7 @@ class MetaParamsTest {
     fun xrayTunMtuParse() {
         assertEquals(1400, MetaParams.parse(mapOf("xray-tun-mtu" to "1400")).xrayTunMtu)
         assertNull(MetaParams.parse(mapOf("xray-tun-mtu" to "50")).xrayTunMtu)
+        assertNull(MetaParams.parse(mapOf("xray-tun-mtu" to "576")).xrayTunMtu)
         assertNull(MetaParams.parse(mapOf("xray-tun-mtu" to "99999")).xrayTunMtu)
         assertNull(MetaParams.parse(emptyMap()).xrayTunMtu)
     }

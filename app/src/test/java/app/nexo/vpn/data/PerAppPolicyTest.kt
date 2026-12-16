@@ -6,6 +6,36 @@ import org.junit.Test
 
 class PerAppPolicyTest {
 
+    private val user = AppSettings(perAppMode = PerAppMode.BYPASS, perAppPackages = setOf("com.bank"))
+    private fun sub(mode: PerAppMode? = null, set: List<String>? = null, add: List<String> = emptyList()) =
+        Subscription(name = "s", url = "https://x", perAppMode = mode, perAppPackages = set, perAppPackagesAdd = add)
+
+    @Test
+    fun effectiveKeepsUserSettingsWithoutProviderParams() {
+        assertEquals(PerAppMode.BYPASS to setOf("com.bank"), PerAppPolicy.effective(user, sub(), { true }))
+        assertEquals(PerAppMode.BYPASS to setOf("com.bank"), PerAppPolicy.effective(user, null, { true }))
+    }
+
+    @Test
+    fun effectiveProviderSetReplacesAndAddExtends() {
+        assertEquals(
+            PerAppMode.PROXY_ONLY to setOf("org.telegram.messenger"),
+            PerAppPolicy.effective(user, sub(PerAppMode.PROXY_ONLY, listOf("org.telegram.messenger")), { true }),
+        )
+        assertEquals(
+            PerAppMode.BYPASS to setOf("com.bank", "com.shop"),
+            PerAppPolicy.effective(user, sub(add = listOf("com.shop")), { true }),
+        )
+    }
+
+    @Test
+    fun effectiveFallsBackWhenProxyOnlyAppsAreNotInstalled() {
+        assertEquals(
+            PerAppMode.BYPASS to setOf("com.bank"),
+            PerAppPolicy.effective(user, sub(PerAppMode.PROXY_ONLY, listOf("org.telegram.messenger")), { false }),
+        )
+    }
+
     @Test
     fun proxyOnlyRejectsEmptySelection() {
         expectIllegalArgument {

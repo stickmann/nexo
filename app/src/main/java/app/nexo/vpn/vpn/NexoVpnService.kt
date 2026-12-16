@@ -141,8 +141,7 @@ class NexoVpnService : VpnService() {
                     teardown()
                     val settings = Store.state.value.settings
                     val sub = profile.subId?.let { id -> Store.state.value.subscriptions.firstOrNull { it.id == id } }
-                    val perAppMode = sub?.perAppMode ?: settings.perAppMode
-                    val perAppPackages = sub?.perAppPackages?.toSet() ?: settings.perAppPackages
+                    val (perAppMode, perAppPackages) = PerAppPolicy.effective(settings, sub, ::isInstalled)
                     val mtu = sub?.xrayTunMtu ?: 1500
                     val pfd = establishTun(settings, profile.remark, perAppMode, perAppPackages, mtu)
                         ?: throw IllegalStateException("Нет разрешения на VPN")
@@ -228,6 +227,13 @@ class NexoVpnService : VpnService() {
             }
         }
         return b.establish()
+    }
+
+    private fun isInstalled(pkg: String): Boolean = try {
+        packageManager.getApplicationInfo(pkg, 0)
+        true
+    } catch (_: PackageManager.NameNotFoundException) {
+        false
     }
 
     private fun startTrafficMonitor() {

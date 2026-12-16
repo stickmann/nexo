@@ -30,10 +30,6 @@ enum class PreferredIpType { IPV4, IPV6, AUTO }
 @Serializable
 enum class MuxQuic { REJECT, ALLOW, SKIP }
 
-/** Автосмена сервера при подключении к Wi-Fi (Happ: autoswitch-on-wifi). */
-@Serializable
-enum class AutoSwitchOnWifi { DISABLED, PUSH, SWITCH, SWITCH_PUSH }
-
 /**
  * Параметры подписки, полученные от провайдера (HTTP-заголовки и тело `#ключ: значение`).
  * Разбираются таблично через [MetaParams]; это промежуточный результат запроса, он не сериализуется.
@@ -73,10 +69,9 @@ data class SubscriptionMeta(
     val newUrl: String = "",
     val newDomain: String = "",
     val excludeRoutes: List<String> = emptyList(),
-    val autoSwitchOnWifi: AutoSwitchOnWifi = AutoSwitchOnWifi.DISABLED,
-    val autoSwitchOnWifiTimeoutMin: Int = 1,
-    val dontUseFilter: Boolean = false,
     val perAppMode: PerAppMode? = null,
     val perAppPackages: List<String>? = null,
+    /** per-app-proxy-list-add: дополняет список приложений пользователя, а не заменяет его. */
+    val perAppPackagesAdd: List<String> = emptyList(),
     val xrayTunMtu: Int? = null,
 )
