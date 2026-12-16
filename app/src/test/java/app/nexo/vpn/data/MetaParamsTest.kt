@@ -1,6 +1,7 @@
 package app.nexo.vpn.data
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -88,5 +89,104 @@ class MetaParamsTest {
     @Test
     fun routingEnabledDefaultsToTrue() {
         assertEquals(true, MetaParams.parse(emptyMap()).routingEnabled)
+    }
+
+    @Test
+    fun subscriptionPinParses() {
+        assertEquals(true, MetaParams.parse(mapOf("subscription-pin" to "true")).pinned)
+        assertEquals(false, MetaParams.parse(mapOf("subscription-pin" to "0")).pinned)
+        assertEquals(false, MetaParams.parse(emptyMap()).pinned)
+    }
+
+    @Test
+    fun fallbackUrlParsesAndTrims() {
+        val meta = MetaParams.parse(mapOf("fallback-url" to " https://backup.example.com/sub "))
+        assertEquals("https://backup.example.com/sub", meta.fallbackUrl)
+        assertEquals("", MetaParams.parse(emptyMap()).fallbackUrl)
+    }
+
+    @Test
+    fun subInfoAndExpireParse() {
+        val meta = MetaParams.parse(
+            mapOf(
+                "sub-info-text" to "Акция недели",
+                "sub-info-color" to "green",
+                "sub-info-button-text" to "Подробнее",
+                "sub-info-button-link" to "https://example.com/info",
+                "sub-expire" to "1",
+                "sub-expire-button-link" to "https://example.com/renew",
+            )
+        )
+        assertEquals("Акция недели", meta.subInfoText)
+        assertEquals("green", meta.subInfoColor)
+        assertEquals("Подробнее", meta.subInfoButtonText)
+        assertEquals("https://example.com/info", meta.subInfoButtonLink)
+        assertEquals(true, meta.subExpire)
+        assertEquals("https://example.com/renew", meta.subExpireButtonLink)
+    }
+
+    @Test
+    fun subInfoTextZeroDisables() {
+        assertEquals("", MetaParams.parse(mapOf("sub-info-text" to "0")).subInfoText)
+    }
+
+    @Test
+    fun newUrlAndNewDomainParse() {
+        val meta = MetaParams.parse(
+            mapOf("new-url" to " https://new.example.com/sub ", "new-domain" to "new.example.com")
+        )
+        assertEquals("https://new.example.com/sub", meta.newUrl)
+        assertEquals("new.example.com", meta.newDomain)
+    }
+
+    @Test
+    fun excludeRoutesParse() {
+        assertEquals(
+            listOf("192.168.1.0/24", "10.0.0.0/8"),
+            MetaParams.parse(mapOf("exclude-routes" to "192.168.1.0/24, 10.0.0.0/8")).excludeRoutes,
+        )
+        assertEquals(
+            listOf("203.0.113.0/24"),
+            MetaParams.parse(mapOf("exclude-routes-set" to "203.0.113.0/24")).excludeRoutes,
+        )
+        assertEquals(emptyList<String>(), MetaParams.parse(emptyMap()).excludeRoutes)
+    }
+
+    @Test
+    fun autoSwitchOnWifiParse() {
+        val meta = MetaParams.parse(
+            mapOf(
+                "autoswitch-on-wifi" to "switch_push",
+                "autoswitch-on-wifi-timeout" to "5",
+                "dont-use-filter" to "1",
+            )
+        )
+        assertEquals(AutoSwitchOnWifi.SWITCH_PUSH, meta.autoSwitchOnWifi)
+        assertEquals(5, meta.autoSwitchOnWifiTimeoutMin)
+        assertEquals(true, meta.dontUseFilter)
+        // timeout вне диапазона 1–20 -> дефолт 1
+        assertEquals(1, MetaParams.parse(mapOf("autoswitch-on-wifi-timeout" to "99")).autoSwitchOnWifiTimeoutMin)
+    }
+
+    @Test
+    fun perAppProxyParse() {
+        val meta = MetaParams.parse(
+            mapOf(
+                "per-app-proxy-mode" to "on",
+                "per-app-proxy-list-set" to "com.google.chrome, com.meta.instagram",
+            )
+        )
+        assertEquals(PerAppMode.PROXY_ONLY, meta.perAppMode)
+        assertEquals(listOf("com.google.chrome", "com.meta.instagram"), meta.perAppPackages)
+        assertNull(MetaParams.parse(emptyMap()).perAppMode)
+        assertNull(MetaParams.parse(emptyMap()).perAppPackages)
+    }
+
+    @Test
+    fun xrayTunMtuParse() {
+        assertEquals(1400, MetaParams.parse(mapOf("xray-tun-mtu" to "1400")).xrayTunMtu)
+        assertNull(MetaParams.parse(mapOf("xray-tun-mtu" to "50")).xrayTunMtu)
+        assertNull(MetaParams.parse(mapOf("xray-tun-mtu" to "99999")).xrayTunMtu)
+        assertNull(MetaParams.parse(emptyMap()).xrayTunMtu)
     }
 }

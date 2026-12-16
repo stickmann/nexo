@@ -210,6 +210,7 @@ private fun SubscriptionCard(sub: Subscription, onRenew: (android.content.Contex
             Spacer(Modifier.height(6.dp))
             Text(sub.announce, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface)
         }
+        SubInfoBlock(sub, context)
         if (RenewalPolicy.safeUrl(sub.webPageUrl) != null) {
             Spacer(Modifier.height(14.dp))
             val urgent = RenewalPolicy.isUrgent(sub)
@@ -225,6 +226,50 @@ private fun SubscriptionCard(sub: Subscription, onRenew: (android.content.Contex
                 Icon(Icons.Rounded.Autorenew, null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
                 Text("Продлить подписку", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SubInfoBlock(sub: Subscription, context: android.content.Context) {
+    val daysLeft = if (sub.expire > 0) (sub.expire * 1000 - System.currentTimeMillis()) / 86_400_000L else Long.MAX_VALUE
+    val showExpire = sub.subExpire && sub.expire > 0 && daysLeft <= 3
+    val open = { link: String -> runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link))) } }
+    if (showExpire) {
+        Spacer(Modifier.height(10.dp))
+        Column(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Amber.copy(alpha = 0.15f)).padding(12.dp),
+        ) {
+            Text(
+                if (daysLeft < 0) "Подписка закончилась!" else "Подписка заканчивается через ${(daysLeft + 1).coerceAtMost(3)} дн.",
+                color = Amber, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+            )
+            if (sub.subExpireButtonLink.isNotBlank()) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "Продлить", color = Amber, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.clickable { open(sub.subExpireButtonLink) },
+                )
+            }
+        }
+    } else if (sub.subInfoText.isNotBlank()) {
+        Spacer(Modifier.height(10.dp))
+        val infoColor = when (sub.subInfoColor.lowercase()) {
+            "red" -> Red
+            "green" -> Green
+            else -> Accent
+        }
+        Column(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(infoColor.copy(alpha = 0.12f)).padding(12.dp),
+        ) {
+            Text(sub.subInfoText, color = infoColor, fontSize = 13.sp)
+            if (sub.subInfoButtonText.isNotBlank() && sub.subInfoButtonLink.isNotBlank()) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    sub.subInfoButtonText, color = infoColor, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.clickable { open(sub.subInfoButtonLink) },
+                )
             }
         }
     }

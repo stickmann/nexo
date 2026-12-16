@@ -49,6 +49,11 @@ object LinkParser {
             lower.startsWith("trojan://") -> parseStandard(link, Protocol.TROJAN, subId)
             lower.startsWith("vmess://") -> parseVmess(link, subId)
             lower.startsWith("ss://") -> parseShadowsocks(link, subId)
+            lower.startsWith("socks://") -> parseSocks(link, subId)
+            lower.startsWith("socks5://") -> parseSocks(link, subId)
+            lower.startsWith("wireguard://") -> parseWireGuard(link, subId)
+            lower.startsWith("hysteria2://") -> parseHysteria2(link, subId)
+            lower.startsWith("hy2://") -> parseHysteria2(link, subId)
             else -> null
         }
     }
@@ -107,15 +112,36 @@ object LinkParser {
             if (i < 0) kv to "" else kv.substring(0, i) to Uri.decode(kv.substring(i + 1))
         }
 
+    /** Фрагмент ссылки `title?serverDescription=...` → (title, описание). */
+    private fun splitFragment(fragment: String): Pair<String, String> {
+        val q = fragment.indexOf('?')
+        if (q < 0) return fragment.trim() to ""
+        val title = fragment.substring(0, q).trim()
+        val query = parseQuery(fragment.substring(q + 1))
+        val desc = listOf("serverDescription", "serverdescription")
+            .firstNotNullOfOrNull { query[it] }
+            ?.let(::decodeServerDescription)
+            .orEmpty()
+        return title to desc
+    }
+
+    /** serverDescription может прийти base64 (как в Happ) или обычным текстом. */
+    private fun decodeServerDescription(s: String): String {
+        val decoded = runCatching { base64(s) }.getOrNull()
+        return decoded?.takeIf { it.all { c -> c.code >= 0x20 || c == '\n' } } ?: s
+    }
+
     private fun parseStandard(link: String, protocol: Protocol, subId: String?): ServerProfile {
         val p = split(link)
         val q = p.query
         val network = q["type"]?.takeIf { it.isNotBlank() } ?: "tcp"
         val defaultTls = if (protocol == Protocol.TROJAN) "tls" else ""
         val tls = (q["security"] ?: defaultTls).let { if (it == "none") "" else it }
+        val (title, description) = splitFragment(p.fragment)
         return ServerProfile(
             subId = subId,
-            remark = p.fragment.ifBlank { "${p.host}:${p.port}" },
+            remark = title.ifBlank { "${p.host}:${p.port}" },
+            serverDescription = description,
             protocol = protocol,
             address = p.host,
             port = p.port,
@@ -153,6 +179,7 @@ object LinkParser {
         return ServerProfile(
             subId = subId,
             remark = j.optString("ps").ifBlank { "$host:$port" },
+            serverDescription = j.optString("serverDescription").let(::decodeServerDescription),
             protocol = Protocol.VMESS,
             address = host,
             port = port,
@@ -174,6 +201,7 @@ object LinkParser {
     private fun parseShadowsocks(link: String, subId: String?): ServerProfile {
         var body = link.substringAfter("://")
         val fragment = body.substringAfter('#', "").let { Uri.decode(it).trim() }
+        val (title, description) = splitFragment(fragment)
         body = body.substringBefore('#').substringBefore('?').trimEnd('/')
 
         val (userInfo, host, port) = if (body.contains('@')) {
@@ -191,7 +219,8 @@ object LinkParser {
         val password = userInfo.substringAfter(':')
         return ServerProfile(
             subId = subId,
-            remark = fragment.ifBlank { "$host:$port" },
+            remark = title.ifBlank { "$host:$port" },
+            serverDescription = description,
             protocol = Protocol.SHADOWSOCKS,
             address = host,
             port = port,
@@ -199,5 +228,74 @@ object LinkParser {
             security = method,
             rawLink = link,
         )
+    }
+
+    private fun parseSocks(link: String, subId: String?): ServerProfile {
+        val p = split(link)
+        val (title, description) = splitFragment(p.fragment)
+        return ServerProfile(
+            subId = subId,
+            remark = title.ifBlank { "${p.host}:${p.port}" },
+            serverDescription = description,
+            protocol = Protocol.SOCKS,
+            address = p.host,
+            port = p.port,
+            secret = p.user.substringAfter(':', ""),
+            socksUser = p.user.substringBefore(':'),
+            network = "tcp",
+            rawLink = link,
+        )
+    }
+
+    private fun parseWireGuard(link: String, subId: String?): ServerProfile {
+        val p = split(link)
+        val (title, description) = splitFragment(p.fragment)
+        return ServerProfile(
+            subId = subId,
+            remark = title.ifBlank { "${p.host}:${p.port}" },
+            serverDescription = description,
+            protocol = Protocol.WIREGUARD,
+            address = p.host,
+            port = p.port,
+            secret = p.user,
+            publicKey = p.query["publickey"] ?: p.query["publicKey"].orEmpty(),
+            rawLink = link,
+        )
+    }
+
+    private fun parseHysteria2(link: String, subId: String?): ServerProfile {
+        val p = split(link)
+        val (title, description) = splitFragment(p.fragment)
+        return ServerProfile(
+            subId = subId,
+            remark = title.ifBlank { "${p.host}:${p.port}" },
+            serverDescription = description,
+            protocol = Protocol.HYSTERIA2,
+            address = p.host,
+            port = p.port,
+            secret = p.user,
+            sni = p.query["sni"].orEmpty(),
+            allowInsecure = p.query["insecure"] in setOf("1", "true"),
+            security = p.query["obfs"].orEmpty(),
+            obfsPassword = p.query["obfs-password"].orEmpty(),
+            rawLink = link,
+        )
+    }
+
+    /** Подписка целиком является JSON-конфигом Xray, а не списком ссылок. */
+    fun parseCustomConfig(body: String, subId: String? = null): ServerProfile? {
+        val trimmed = body.trim()
+        if (!trimmed.startsWith("{")) return null
+        return runCatching {
+            JSONObject(trimmed)
+            ServerProfile(
+                subId = subId,
+                remark = "Custom JSON",
+                protocol = Protocol.CUSTOM,
+                address = "",
+                port = 0,
+                customConfig = trimmed,
+            )
+        }.getOrNull()
     }
 }

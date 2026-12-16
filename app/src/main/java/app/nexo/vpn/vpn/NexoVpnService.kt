@@ -22,6 +22,7 @@ import app.nexo.vpn.core.Geo
 import app.nexo.vpn.core.XrayConfigBuilder
 import app.nexo.vpn.data.AppSettings
 import app.nexo.vpn.data.MuxQuic
+import app.nexo.vpn.data.PreferredIpType
 import app.nexo.vpn.data.PerAppMode
 import app.nexo.vpn.data.PerAppPolicy
 import app.nexo.vpn.data.Store
@@ -139,14 +140,22 @@ class NexoVpnService : VpnService() {
                 try {
                     teardown()
                     val settings = Store.state.value.settings
-                    val pfd = establishTun(settings, profile.remark)
+                    val sub = profile.subId?.let { id -> Store.state.value.subscriptions.firstOrNull { it.id == id } }
+                    val perAppMode = sub?.perAppMode ?: settings.perAppMode
+                    val perAppPackages = sub?.perAppPackages?.toSet() ?: settings.perAppPackages
+                    val mtu = sub?.xrayTunMtu ?: 1500
+                    val pfd = establishTun(settings, profile.remark, perAppMode, perAppPackages, mtu)
                         ?: throw IllegalStateException("Нет разрешения на VPN")
                     tun = pfd
                     // Geo.prepare() is asynchronous; wait for a complete, verified install before
                     // building a geoip-based routing config.
                     val geoAvailable = Geo.ensurePrepared(this@NexoVpnService)
-                    val sub = profile.subId?.let { id -> Store.state.value.subscriptions.firstOrNull { it.id == id } }
-                    val config = XrayConfigBuilder.build(profile, settings, geoAvailable, sub?.muxQuic ?: MuxQuic.REJECT)
+                    val config = XrayConfigBuilder.build(
+                        profile, settings, geoAvailable,
+                        sub?.muxQuic ?: MuxQuic.REJECT, sub?.routingEnabled ?: true,
+                        sub?.preferredIpType ?: PreferredIpType.AUTO, sub?.excludeRoutes ?: emptyList(),
+                        mtu,
+                    )
                     val core = Libv2ray.newCoreController(callback)
                     controller = core
                     core.startLoop(config, pfd.fd)
@@ -172,10 +181,10 @@ class NexoVpnService : VpnService() {
         else -> raw.substringAfterLast(" > ").ifBlank { raw }
     }
 
-    private fun establishTun(settings: AppSettings, session: String): ParcelFileDescriptor? {
+    private fun establishTun(settings: AppSettings, session: String, perAppMode: PerAppMode, perAppPackages: Set<String>, mtu: Int): ParcelFileDescriptor? {
         val b = Builder()
             .setSession(session)
-            .setMtu(1500)
+            .setMtu(mtu)
             .addAddress("10.10.14.1", 30)
             .addRoute("0.0.0.0", 0)
             .addDnsServer("1.1.1.1")
@@ -192,16 +201,16 @@ class NexoVpnService : VpnService() {
             )
         )
         // Собственное приложение всегда вне туннеля, иначе трафик ядра зациклится.
-        when (settings.perAppMode) {
+        when (perAppMode) {
             PerAppMode.OFF -> b.addDisallowedApplication(packageName)
             PerAppMode.BYPASS -> {
                 b.addDisallowedApplication(packageName)
-                settings.perAppPackages.filter { it != packageName }.forEach { pkg ->
+                perAppPackages.filter { it != packageName }.forEach { pkg ->
                     try { b.addDisallowedApplication(pkg) } catch (_: PackageManager.NameNotFoundException) {}
                 }
             }
             PerAppMode.PROXY_ONLY -> {
-                val pkgs = PerAppPolicy.requireProxyOnlyPackages(settings.perAppPackages, packageName)
+                val pkgs = PerAppPolicy.requireProxyOnlyPackages(perAppPackages, packageName)
                 var added = 0
                 pkgs.forEach { pkg ->
                     try {

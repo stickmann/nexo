@@ -2,6 +2,7 @@ package app.nexo.vpn.core
 
 import app.nexo.vpn.data.AppSettings
 import app.nexo.vpn.data.MuxQuic
+import app.nexo.vpn.data.PreferredIpType
 import app.nexo.vpn.data.Protocol
 import app.nexo.vpn.data.RoutingMode
 import app.nexo.vpn.data.ServerProfile
@@ -24,15 +25,29 @@ object XrayConfigBuilder {
     /** Заблокированные в РФ СМИ из той же базы — всегда через VPN, даже если они в зоне .ru. */
     private val ruBlocked = listOf("geosite:category-media-ru-blocked")
 
-    fun build(p: ServerProfile, s: AppSettings, geoAvailable: Boolean, muxQuic: MuxQuic = MuxQuic.REJECT): String {
-        val routing = if (s.routing == RoutingMode.BYPASS_RU && !geoAvailable) RoutingMode.BYPASS_LAN else s.routing
+    fun build(
+        p: ServerProfile,
+        s: AppSettings,
+        geoAvailable: Boolean,
+        muxQuic: MuxQuic = MuxQuic.REJECT,
+        routingEnabled: Boolean = true,
+        preferredIpType: PreferredIpType = PreferredIpType.AUTO,
+        excludeRoutes: List<String> = emptyList(),
+        tunMtu: Int = 1500,
+    ): String {
+        if (p.protocol == Protocol.CUSTOM) return p.customConfig
+        val routing = when {
+            !routingEnabled -> RoutingMode.GLOBAL
+            s.routing == RoutingMode.BYPASS_RU && !geoAvailable -> RoutingMode.BYPASS_LAN
+            else -> s.routing
+        }
 
         val inbounds = JSONArray()
             .put(
                 JSONObject()
                     .put("tag", "tun")
                     .put("protocol", "tun")
-                    .put("settings", JSONObject().put("name", "xray0").put("MTU", 1500).put("userLevel", 0))
+                    .put("settings", JSONObject().put("name", "xray0").put("MTU", tunMtu).put("userLevel", 0))
                     .put(
                         "sniffing", JSONObject()
                             .put("enabled", true)
@@ -76,7 +91,8 @@ object XrayConfigBuilder {
             rules.put(JSONObject().put("type", "field").put("ip", arr("::/0")).put("outboundTag", "block"))
         }
         if (routing != RoutingMode.GLOBAL) {
-            rules.put(JSONObject().put("type", "field").put("ip", JSONArray(privateCidrs)).put("outboundTag", "direct"))
+            val directCidrs = (privateCidrs + excludeRoutes).distinct()
+            rules.put(JSONObject().put("type", "field").put("ip", JSONArray(directCidrs)).put("outboundTag", "direct"))
         }
         if (routing == RoutingMode.BYPASS_RU) {
             rules.put(JSONObject().put("type", "field").put("domain", JSONArray(ruBlocked)).put("outboundTag", "proxy"))
@@ -94,7 +110,7 @@ object XrayConfigBuilder {
 
         return JSONObject()
             .put("log", JSONObject().put("loglevel", s.logLevel))
-            .put("dns", JSONObject().put("servers", dnsServers).put("queryStrategy", if (s.ipv6) "UseIP" else "UseIPv4"))
+            .put("dns", JSONObject().put("servers", dnsServers).put("queryStrategy", queryStrategy(s, preferredIpType)))
             .put("inbounds", inbounds)
             .put("outbounds", outbounds)
             .put(
@@ -151,9 +167,47 @@ object XrayConfigBuilder {
                     "servers", JSONArray().put(server(p).put("method", p.security).put("password", p.secret))
                 )
             )
+            Protocol.SOCKS -> o.put("protocol", "socks").put(
+                "settings", JSONObject().put(
+                    "servers", JSONArray().put(
+                        server(p).put(
+                            "users", JSONArray().put(
+                                JSONObject().put("user", p.socksUser).put("pass", p.secret).put("level", 0)
+                            )
+                        )
+                    )
+                )
+            )
+            Protocol.WIREGUARD -> o.put("protocol", "wireguard").put(
+                "settings", JSONObject()
+                    .put("secretKey", p.secret)
+                    .put(
+                        "peers", JSONArray().put(
+                            JSONObject()
+                                .put("endpoint", "${p.address}:${p.port}")
+                                .put("publicKey", p.publicKey)
+                                .put("allowedIPs", JSONArray(listOf("0.0.0.0/0", "::/0")))
+                        )
+                    )
+            )
+            Protocol.HYSTERIA2 -> o.put("protocol", "hysteria2").put(
+                "settings", JSONObject()
+                    .put("address", p.address)
+                    .put("port", p.port)
+                    .put("auth", p.secret)
+                    .apply {
+                        if (p.sni.isNotBlank()) put("sni", p.sni)
+                        if (p.allowInsecure) put("insecure", true)
+                        if (p.security == "salamander" && p.obfsPassword.isNotBlank()) {
+                            put("obfs", JSONObject().put("type", "salamander").put("password", p.obfsPassword))
+                        }
+                    }
+            )
+            Protocol.CUSTOM -> error("CUSTOM config is handled before outbound()")
         }
-        o.put("streamSettings", stream(p))
-        if (s.mux && p.flow.isBlank()) {
+        val noStream = p.protocol == Protocol.WIREGUARD || p.protocol == Protocol.HYSTERIA2
+        if (!noStream) o.put("streamSettings", stream(p))
+        if (!noStream && s.mux && p.flow.isBlank()) {
             o.put("mux", JSONObject()
                 .put("enabled", true)
                 .put("concurrency", 8)
@@ -217,6 +271,13 @@ object XrayConfigBuilder {
     }
 
     private fun arr(vararg v: String) = JSONArray(v.toList())
+
+    /** preferred-ip-type (ipv4/ipv6/auto) → Xray dns.queryStrategy. */
+    private fun queryStrategy(s: AppSettings, preferred: PreferredIpType): String = when (preferred) {
+        PreferredIpType.IPV4 -> "UseIPv4"
+        PreferredIpType.IPV6 -> if (s.ipv6) "UseIPv6" else "UseIPv4"
+        PreferredIpType.AUTO -> if (s.ipv6) "UseIP" else "UseIPv4"
+    }
 
     /** mux-quic (reject/allow/skip) → Xray mux.xudpProxyUDP443. */
     private fun muxQuicValue(q: MuxQuic): String = when (q) {

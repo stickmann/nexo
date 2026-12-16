@@ -132,7 +132,9 @@ fun ServersScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                val groups = state.subscriptions.map { it.id to it.name } + (null to "Добавленные вручную")
+                val groups = state.subscriptions
+                    .sortedByDescending { it.pinned }
+                    .map { it.id to it.name } + (null to "Добавленные вручную")
                 groups.forEach { (subId, title) ->
                     val sub = state.subscriptions.firstOrNull { it.id == subId }
                     val list = sortServers(
@@ -251,7 +253,7 @@ private fun ServerItem(server: ServerProfile, selected: Boolean, ping: Long?, on
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(name, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(server.summary, color = Muted, fontSize = 12.sp)
+            Text(server.serverDescription.ifBlank { server.summary }, color = Muted, fontSize = 12.sp)
         }
         PingBadge(ping)
         if (selected) {

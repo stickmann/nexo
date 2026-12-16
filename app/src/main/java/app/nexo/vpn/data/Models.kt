@@ -5,7 +5,8 @@ import java.util.UUID
 
 @Serializable
 enum class Protocol(val title: String) {
-    VLESS("VLESS"), VMESS("VMess"), TROJAN("Trojan"), SHADOWSOCKS("Shadowsocks")
+    VLESS("VLESS"), VMESS("VMess"), TROJAN("Trojan"), SHADOWSOCKS("Shadowsocks"), SOCKS("SOCKS"),
+    WIREGUARD("WireGuard"), HYSTERIA2("Hysteria2"), CUSTOM("Custom")
 }
 
 @Serializable
@@ -16,8 +17,14 @@ data class ServerProfile(
     val protocol: Protocol,
     val address: String,
     val port: Int,
-    /** UUID для VLESS/VMess, пароль для Trojan/Shadowsocks */
+    /** UUID для VLESS/VMess, пароль для Trojan/Shadowsocks/SOCKS */
     val secret: String = "",
+    /** Имя пользователя для SOCKS */
+    val socksUser: String = "",
+    /** Пароль обфускации для Hysteria2 (salamander) */
+    val obfsPassword: String = "",
+    /** Готовый JSON-конфиг Xray (протокол CUSTOM) */
+    val customConfig: String = "",
     val alterId: Int = 0,
     /** VMess: шифр, Shadowsocks: метод, VLESS: encryption */
     val security: String = "",
@@ -44,6 +51,8 @@ data class ServerProfile(
     /** verifyPeerCertByName (параметр ссылки vcn): имя, по которому проверять сертификат */
     val verifyCertName: String = "",
     val rawLink: String = "",
+    /** Доп. подпись под именем сервера (Happ: #title?serverDescription=). */
+    val serverDescription: String = "",
 ) {
     val summary: String
         get() = buildList {
@@ -80,6 +89,21 @@ data class Subscription(
     val muxQuic: MuxQuic = MuxQuic.REJECT,
     val requestTimeoutSec: Int = 0,
     val routingEnabled: Boolean = true,
+    val pinned: Boolean = false,
+    val fallbackUrl: String = "",
+    val subInfoText: String = "",
+    val subInfoColor: String = "",
+    val subInfoButtonText: String = "",
+    val subInfoButtonLink: String = "",
+    val subExpire: Boolean = false,
+    val subExpireButtonLink: String = "",
+    val excludeRoutes: List<String> = emptyList(),
+    val autoSwitchOnWifi: AutoSwitchOnWifi = AutoSwitchOnWifi.DISABLED,
+    val autoSwitchOnWifiTimeoutMin: Int = 1,
+    val dontUseFilter: Boolean = false,
+    val perAppMode: PerAppMode? = null,
+    val perAppPackages: List<String>? = null,
+    val xrayTunMtu: Int? = null,
 ) {
     val used: Long get() = upload + download
 }
@@ -166,6 +190,24 @@ data class AppState(
 object SubscriptionUpdatePolicy {
     fun canApply(current: Subscription?, requested: Subscription): Boolean =
         current != null && current.id == requested.id && current.url == requested.url
+
+    /** Новый адрес подписки из new-url / new-domain; null — изменения нет или адрес недопустим. */
+    fun resolveUrlChange(currentUrl: String, newUrl: String, newDomain: String): String? {
+        val target = when {
+            newUrl.isNotBlank() -> newUrl.trim()
+            newDomain.isNotBlank() -> replaceDomain(currentUrl, newDomain.trim())
+            else -> return null
+        }
+        if (target == currentUrl) return null
+        if (!SubscriptionFetcher.isSupportedUrl(target)) return null
+        return target
+    }
+
+    private fun replaceDomain(url: String, newDomain: String): String {
+        val u = runCatching { java.net.URI(url) }.getOrNull() ?: return url
+        val port = if (u.port != -1) ":${u.port}" else ""
+        return "${u.scheme}://$newDomain$port${u.rawPath.orEmpty()}${u.rawQuery?.let { "?$it" }.orEmpty()}"
+    }
 }
 
 /** Policy helpers for per-application VPN routing. */

@@ -54,6 +54,72 @@ class XrayConfigBuilderTest {
     }
 
     @Test
+    fun excludeRoutesAddedToDirectRule() {
+        val c = JSONObject(
+            XrayConfigBuilder.build(
+                p = profile(reality),
+                s = settings.copy(routing = RoutingMode.BYPASS_LAN),
+                geoAvailable = true,
+                excludeRoutes = listOf("203.0.113.0/24"),
+            )
+        )
+        val ipDirect = rules(c).first { it.optString("outboundTag") == "direct" && it.has("ip") }
+        assertTrue("203.0.113.0/24" in ipDirect.getJSONArray("ip").strings())
+        assertTrue("10.0.0.0/8" in ipDirect.getJSONArray("ip").strings())
+    }
+
+    @Test
+    fun socksOutbound() {
+        val p = LinkParser.parse("socks://user1:pass2@proxy.example.com:1080#SOCKS")!!
+        val o = proxy(config(p))
+        assertEquals("socks", o.getString("protocol"))
+        val srv = o.getJSONObject("settings").getJSONArray("servers").getJSONObject(0)
+        assertEquals("proxy.example.com", srv.getString("address"))
+        assertEquals(1080, srv.getInt("port"))
+        val user = srv.getJSONArray("users").getJSONObject(0)
+        assertEquals("user1", user.getString("user"))
+        assertEquals("pass2", user.getString("pass"))
+    }
+
+    @Test
+    fun tunMtuApplied() {
+        val c = JSONObject(XrayConfigBuilder.build(profile(reality), settings, true, tunMtu = 1400))
+        assertEquals(1400, c.getJSONArray("inbounds").getJSONObject(0).getJSONObject("settings").getInt("MTU"))
+    }
+
+    @Test
+    fun wireGuardOutbound() {
+        val p = LinkParser.parse("wireguard://privkey123@10.0.0.1:51820?publickey=pubkey456#WG")!!
+        val o = proxy(config(p))
+        assertEquals("wireguard", o.getString("protocol"))
+        val s = o.getJSONObject("settings")
+        assertEquals("privkey123", s.getString("secretKey"))
+        val peer = s.getJSONArray("peers").getJSONObject(0)
+        assertEquals("10.0.0.1:51820", peer.getString("endpoint"))
+        assertEquals("pubkey456", peer.getString("publicKey"))
+        assertFalse(o.has("streamSettings"))
+    }
+
+    @Test
+    fun hysteria2Outbound() {
+        val p = LinkParser.parse("hysteria2://pass123@h.example.com:443?sni=www.example.com#HY2")!!
+        val o = proxy(config(p))
+        assertEquals("hysteria2", o.getString("protocol"))
+        val s = o.getJSONObject("settings")
+        assertEquals("h.example.com", s.getString("address"))
+        assertEquals(443, s.getInt("port"))
+        assertEquals("pass123", s.getString("auth"))
+        assertFalse(o.has("streamSettings"))
+    }
+
+    @Test
+    fun customConfigPassthrough() {
+        val json = """{"outbounds":[{"protocol":"freedom","tag":"direct"}]}"""
+        val p = LinkParser.parseCustomConfig(json)!!
+        assertEquals(json, XrayConfigBuilder.build(p, settings, true))
+    }
+
+    @Test
     fun vlessReality() {
         val c = config(profile(reality))
         val user = proxy(c).getJSONObject("settings").getJSONArray("vnext").getJSONObject(0)

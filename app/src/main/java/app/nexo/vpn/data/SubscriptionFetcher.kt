@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import app.nexo.vpn.BuildConfig
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.net.HttpURLConnection
@@ -38,7 +39,33 @@ object SubscriptionFetcher {
         subId: String,
         userAgent: String,
         requestTimeoutSec: Int = 0,
+        fallbackUrl: String = "",
     ): FetchResult = withContext(Dispatchers.IO) {
+        // Резервный URL подписки (fallback-url): при неудаче основного пробуем запасной.
+        val urls = buildList {
+            add(url)
+            fallbackUrl.trim().takeIf { it.isNotBlank() && it != url }?.let(::add)
+        }
+        var lastError: Exception? = null
+        for (u in urls) {
+            try {
+                return@withContext fetchOnce(context, u, subId, userAgent, requestTimeoutSec)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                lastError = e
+            }
+        }
+        throw lastError ?: EmptySubscriptionException()
+    }
+
+    private suspend fun fetchOnce(
+        context: Context,
+        url: String,
+        subId: String,
+        userAgent: String,
+        requestTimeoutSec: Int,
+    ): FetchResult {
         val conn = openConnection(context, url, userAgent, requestTimeoutSec)
         try {
             val code = conn.responseCode
@@ -56,10 +83,13 @@ object SubscriptionFetcher {
                 if (k != null && v.isNotEmpty()) httpHeaders[k] = v.first()
             }
             val meta = MetaParams.parse(mergeMeta(httpHeaders, body))
-            val servers = LinkParser.parseManyLimited(body, subId, MAX_PROFILES)
+            var servers = LinkParser.parseManyLimited(body, subId, MAX_PROFILES)
+            if (servers.isEmpty()) {
+                servers = listOfNotNull(LinkParser.parseCustomConfig(body, subId))
+            }
             if (servers.isEmpty()) throw EmptySubscriptionException()
 
-            FetchResult(servers = servers, meta = meta)
+            return FetchResult(servers = servers, meta = meta)
         } finally {
             conn.disconnect()
         }
