@@ -63,7 +63,7 @@ class XrayConfigBuilderTest {
                 excludeRoutes = listOf("203.0.113.0/24", "2001:db8::/32", "example.com", "300.1.1.1"),
             )
         )
-        val direct = (0 until rules(c).length()).map { rules(c).getJSONObject(it) }
+        val direct = rules(c)
             .filter { it.optString("outboundTag") == "direct" && it.has("ip") }
             .flatMap { it.getJSONArray("ip").strings() }
         assertTrue("203.0.113.0/24" in direct)
@@ -84,7 +84,7 @@ class XrayConfigBuilderTest {
                 excludeRoutes = listOf("203.0.113.0/24"),
             )
         )
-        val direct = (0 until rules(c).length()).map { rules(c).getJSONObject(it) }
+        val direct = rules(c)
             .filter { it.optString("outboundTag") == "direct" && it.has("ip") }
             .flatMap { it.getJSONArray("ip").strings() }
         assertEquals(listOf("203.0.113.0/24"), direct)
@@ -207,7 +207,7 @@ class XrayConfigBuilderTest {
         assertEquals(1400, inbounds.getJSONObject(0).getJSONObject("settings").getInt("MTU"))
         assertFalse(c.has("api"))
         assertFalse(c.has("metrics"))
-        assertEquals(1, rules(c).length())
+        assertEquals(1, rules(c).size)
         assertEquals("direct", c.getJSONArray("outbounds").getJSONObject(0).getString("tag"))
     }
 
