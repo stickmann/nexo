@@ -54,6 +54,173 @@ class XrayConfigBuilderTest {
     }
 
     @Test
+    fun excludeRoutesAddedToDirectRule() {
+        val c = JSONObject(
+            XrayConfigBuilder.build(
+                p = profile(reality),
+                s = settings.copy(routing = RoutingMode.BYPASS_LAN),
+                geoAvailable = true,
+                excludeRoutes = listOf("203.0.113.0/24", "2001:db8::/32", "example.com", "300.1.1.1"),
+            )
+        )
+        val direct = rules(c)
+            .filter { it.optString("outboundTag") == "direct" && it.has("ip") }
+            .flatMap { it.getJSONArray("ip").strings() }
+        assertTrue("203.0.113.0/24" in direct)
+        assertTrue("2001:db8::/32" in direct)
+        assertTrue("10.0.0.0/8" in direct)
+        // Не IP/подсеть — в конфиг не попадает, иначе ядро не запустится.
+        assertFalse("example.com" in direct)
+        assertFalse("300.1.1.1" in direct)
+    }
+
+    @Test
+    fun excludeRoutesAppliedInGlobalMode() {
+        val c = JSONObject(
+            XrayConfigBuilder.build(
+                p = profile(reality),
+                s = settings.copy(routing = RoutingMode.GLOBAL),
+                geoAvailable = true,
+                excludeRoutes = listOf("203.0.113.0/24"),
+            )
+        )
+        val direct = rules(c)
+            .filter { it.optString("outboundTag") == "direct" && it.has("ip") }
+            .flatMap { it.getJSONArray("ip").strings() }
+        assertEquals(listOf("203.0.113.0/24"), direct)
+    }
+
+    @Test
+    fun ipOrCidrValidation() {
+        listOf("1.2.3.4", "10.0.0.0/8", "::1", "2001:db8::/32", "fe80::1/128").forEach {
+            assertTrue(it, XrayConfigBuilder.isIpOrCidr(it))
+        }
+        listOf("", "example.com", "1.2.3", "256.0.0.1", "10.0.0.0/33", "2001:db8::/129", "1::2::3", "geoip:ru").forEach {
+            assertFalse(it, XrayConfigBuilder.isIpOrCidr(it))
+        }
+    }
+
+    @Test
+    fun socksOutbound() {
+        val p = LinkParser.parse("socks://user1:pass2@proxy.example.com:1080#SOCKS")!!
+        val o = proxy(config(p))
+        assertEquals("socks", o.getString("protocol"))
+        val srv = o.getJSONObject("settings").getJSONArray("servers").getJSONObject(0)
+        assertEquals("proxy.example.com", srv.getString("address"))
+        assertEquals(1080, srv.getInt("port"))
+        val user = srv.getJSONArray("users").getJSONObject(0)
+        assertEquals("user1", user.getString("user"))
+        assertEquals("pass2", user.getString("pass"))
+        assertFalse(o.has("mux"))
+    }
+
+    @Test
+    fun socksWithoutAuthHasNoUsers() {
+        val o = proxy(config(LinkParser.parse("socks://proxy.example.com:1080#S")!!))
+        assertFalse(o.getJSONObject("settings").getJSONArray("servers").getJSONObject(0).has("users"))
+    }
+
+    @Test
+    fun tunMtuApplied() {
+        val c = JSONObject(XrayConfigBuilder.build(profile(reality), settings, true, tunMtu = 1400))
+        assertEquals(1400, c.getJSONArray("inbounds").getJSONObject(0).getJSONObject("settings").getInt("MTU"))
+    }
+
+    @Test
+    fun wireGuardOutbound() {
+        val p = LinkParser.parse(
+            "wireguard://privkey123@10.0.0.1:51820?publickey=pubkey456&address=172.16.0.2/32,2606:4700::2/128" +
+                "&reserved=1,2,3&mtu=1280&presharedkey=psk789#WG"
+        )!!
+        val o = proxy(config(p))
+        assertEquals("wireguard", o.getString("protocol"))
+        val s = o.getJSONObject("settings")
+        assertEquals("privkey123", s.getString("secretKey"))
+        assertEquals(listOf("172.16.0.2/32", "2606:4700::2/128"), s.getJSONArray("address").strings())
+        assertEquals(listOf("1", "2", "3"), s.getJSONArray("reserved").strings())
+        assertEquals(1280, s.getInt("mtu"))
+        val peer = s.getJSONArray("peers").getJSONObject(0)
+        assertEquals("10.0.0.1:51820", peer.getString("endpoint"))
+        assertEquals("pubkey456", peer.getString("publicKey"))
+        assertEquals("psk789", peer.getString("preSharedKey"))
+        assertFalse(o.has("streamSettings"))
+        assertFalse(o.has("mux"))
+    }
+
+    @Test
+    fun wireGuardDefaultsAndIpv6Endpoint() {
+        val p = LinkParser.parse("wireguard://k@[2001:db8::1]:51820?publickey=pk#WG")!!
+        val s = proxy(config(p)).getJSONObject("settings")
+        assertEquals(1, s.getJSONArray("address").length())
+        assertFalse(s.has("reserved"))
+        assertEquals("[2001:db8::1]:51820", s.getJSONArray("peers").getJSONObject(0).getString("endpoint"))
+    }
+
+    @Test
+    fun hysteria2Outbound() {
+        val p = LinkParser.parse(
+            "hysteria2://pass123@h.example.com:443?sni=www.example.com&obfs=salamander&obfs-password=ob&insecure=1#HY2"
+        )!!
+        val o = proxy(config(p))
+        // Формат Xray: протокол hysteria version 2, авторизация и TLS в streamSettings
+        assertEquals("hysteria", o.getString("protocol"))
+        val s = o.getJSONObject("settings")
+        assertEquals(2, s.getInt("version"))
+        assertEquals("h.example.com", s.getString("address"))
+        assertEquals(443, s.getInt("port"))
+        val ss = o.getJSONObject("streamSettings")
+        assertEquals("hysteria", ss.getString("network"))
+        assertEquals("pass123", ss.getJSONObject("hysteriaSettings").getString("auth"))
+        assertEquals(2, ss.getJSONObject("hysteriaSettings").getInt("version"))
+        assertEquals("tls", ss.getString("security"))
+        val tls = ss.getJSONObject("tlsSettings")
+        assertEquals("www.example.com", tls.getString("serverName"))
+        assertEquals(listOf("h3"), tls.getJSONArray("alpn").strings())
+        // allowInsecure удалён в Xray 26 — с ним ядро не запустится
+        assertFalse(tls.has("allowInsecure"))
+        val mask = ss.getJSONObject("finalmask").getJSONArray("udp").getJSONObject(0)
+        assertEquals("salamander", mask.getString("type"))
+        assertEquals("ob", mask.getJSONObject("settings").getString("password"))
+        assertFalse(o.has("mux"))
+    }
+
+    @Test
+    fun hysteria2PinnedCert() {
+        val pin = "AB:".repeat(31) + "AB"
+        val p = LinkParser.parse("hy2://pw@h.example.com:443?pinSHA256=$pin#HY2")!!
+        val tls = proxy(config(p)).getJSONObject("streamSettings").getJSONObject("tlsSettings")
+        assertEquals(pin, tls.getString("pinnedPeerCertSha256"))
+        assertEquals("h.example.com", tls.getString("serverName"))
+    }
+
+    @Test
+    fun customConfigInboundsReplacedWithTun() {
+        val json = """{"inbounds":[{"tag":"lan","listen":"0.0.0.0","port":1080,"protocol":"socks"}],""" +
+            """"api":{"tag":"api","listen":"0.0.0.0:8080"},"metrics":{"listen":"0.0.0.0:9090"},""" +
+            """"outbounds":[{"protocol":"freedom","tag":"direct"}],""" +
+            """"routing":{"rules":[{"inboundTag":["lan"],"outboundTag":"direct"},{"ip":["1.1.1.1"],"outboundTag":"direct"}]}}"""
+        val p = LinkParser.parseCustomConfigs(json).single()
+        val c = JSONObject(XrayConfigBuilder.build(p, settings, true, tunMtu = 1400))
+        val inbounds = c.getJSONArray("inbounds")
+        assertEquals(1, inbounds.length())
+        assertEquals("tun", inbounds.getJSONObject(0).getString("protocol"))
+        assertEquals(1400, inbounds.getJSONObject(0).getJSONObject("settings").getInt("MTU"))
+        assertFalse(c.has("api"))
+        assertFalse(c.has("metrics"))
+        assertEquals(1, rules(c).size)
+        assertEquals("direct", c.getJSONArray("outbounds").getJSONObject(0).getString("tag"))
+    }
+
+    @Test
+    fun customConfigPingHasNoInbounds() {
+        val json = """{"inbounds":[{"protocol":"socks","listen":"0.0.0.0","port":1080}],"outbounds":[{"protocol":"freedom"}]}"""
+        val p = LinkParser.parseCustomConfigs(json).single()
+        val c = JSONObject(XrayConfigBuilder.buildForPing(p, settings))
+        assertFalse(c.has("inbounds"))
+        assertEquals(1, c.getJSONArray("outbounds").length())
+    }
+
+    @Test
     fun vlessReality() {
         val c = config(profile(reality))
         val user = proxy(c).getJSONObject("settings").getJSONArray("vnext").getJSONObject(0)

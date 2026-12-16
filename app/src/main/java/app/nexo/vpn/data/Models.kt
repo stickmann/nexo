@@ -5,7 +5,8 @@ import java.util.UUID
 
 @Serializable
 enum class Protocol(val title: String) {
-    VLESS("VLESS"), VMESS("VMess"), TROJAN("Trojan"), SHADOWSOCKS("Shadowsocks")
+    VLESS("VLESS"), VMESS("VMess"), TROJAN("Trojan"), SHADOWSOCKS("Shadowsocks"), SOCKS("SOCKS"),
+    WIREGUARD("WireGuard"), HYSTERIA2("Hysteria2"), CUSTOM("Custom")
 }
 
 @Serializable
@@ -16,8 +17,20 @@ data class ServerProfile(
     val protocol: Protocol,
     val address: String,
     val port: Int,
-    /** UUID для VLESS/VMess, пароль для Trojan/Shadowsocks */
+    /** UUID для VLESS/VMess, пароль для Trojan/Shadowsocks/SOCKS */
     val secret: String = "",
+    /** Имя пользователя для SOCKS */
+    val socksUser: String = "",
+    /** Пароль обфускации для Hysteria2 (salamander) */
+    val obfsPassword: String = "",
+    /** Готовый JSON-конфиг Xray (протокол CUSTOM) */
+    val customConfig: String = "",
+    /** WireGuard: адреса интерфейса через запятую (10.0.0.2/32, fd00::2/128) */
+    val wgAddress: String = "",
+    /** WireGuard: три байта reserved через запятую (нужны, например, для WARP) */
+    val wgReserved: String = "",
+    val wgMtu: Int = 0,
+    val wgPreSharedKey: String = "",
     val alterId: Int = 0,
     /** VMess: шифр, Shadowsocks: метод, VLESS: encryption */
     val security: String = "",
@@ -44,12 +57,21 @@ data class ServerProfile(
     /** verifyPeerCertByName (параметр ссылки vcn): имя, по которому проверять сертификат */
     val verifyCertName: String = "",
     val rawLink: String = "",
+    /** Доп. подпись под именем сервера (Happ: #title?serverDescription=). */
+    val serverDescription: String = "",
 ) {
     val summary: String
         get() = buildList {
             add(protocol.title)
-            if (tls.isNotBlank()) add(tls.uppercase())
-            add(network.uppercase())
+            when (protocol) {
+                Protocol.CUSTOM -> Unit
+                Protocol.WIREGUARD -> add("UDP")
+                Protocol.HYSTERIA2 -> add("QUIC")
+                else -> {
+                    if (tls.isNotBlank()) add(tls.uppercase())
+                    add(network.uppercase())
+                }
+            }
         }.joinToString(" · ")
 }
 
@@ -80,6 +102,19 @@ data class Subscription(
     val muxQuic: MuxQuic = MuxQuic.REJECT,
     val requestTimeoutSec: Int = 0,
     val routingEnabled: Boolean = true,
+    val pinned: Boolean = false,
+    val fallbackUrl: String = "",
+    val subInfoText: String = "",
+    val subInfoColor: String = "",
+    val subInfoButtonText: String = "",
+    val subInfoButtonLink: String = "",
+    val subExpire: Boolean = false,
+    val subExpireButtonLink: String = "",
+    val excludeRoutes: List<String> = emptyList(),
+    val perAppMode: PerAppMode? = null,
+    val perAppPackages: List<String>? = null,
+    val perAppPackagesAdd: List<String> = emptyList(),
+    val xrayTunMtu: Int? = null,
 ) {
     val used: Long get() = upload + download
 }
@@ -166,10 +201,54 @@ data class AppState(
 object SubscriptionUpdatePolicy {
     fun canApply(current: Subscription?, requested: Subscription): Boolean =
         current != null && current.id == requested.id && current.url == requested.url
+
+    /** Новый адрес подписки из new-url / new-domain; null — изменения нет или адрес недопустим. */
+    fun resolveUrlChange(currentUrl: String, newUrl: String, newDomain: String): String? {
+        val target = when {
+            newUrl.isNotBlank() -> newUrl.trim()
+            // new-domain — только имя хоста (с портом): путь, «@» или «?» в нём подменили бы адрес целиком
+            newDomain.isNotBlank() -> {
+                val d = newDomain.trim()
+                if (!Regex("""^[A-Za-z0-9.-]+(:\d{1,5})?$""").matches(d)) return null
+                replaceDomain(currentUrl, d)
+            }
+            else -> return null
+        }
+        if (target == currentUrl) return null
+        if (!SubscriptionFetcher.isSupportedUrl(target)) return null
+        return target
+    }
+
+    private fun replaceDomain(url: String, newDomain: String): String {
+        val u = runCatching { java.net.URI(url) }.getOrNull() ?: return url
+        val port = if (u.port != -1 && ':' !in newDomain) ":${u.port}" else ""
+        return "${u.scheme}://$newDomain$port${u.rawPath.orEmpty()}${u.rawQuery?.let { "?$it" }.orEmpty()}"
+    }
 }
 
 /** Policy helpers for per-application VPN routing. */
 object PerAppPolicy {
+    /**
+     * Режим раздельного туннелирования с учётом параметров провайдера (per-app-proxy-*):
+     * провайдер может задать режим и список (`-list-set`) или дополнить список пользователя
+     * (`-list-add`). Если в итоге «только выбранные через VPN», а ни одно из этих приложений
+     * не установлено, остаются настройки пользователя — подключение не должно ломаться.
+     */
+    fun effective(
+        settings: AppSettings,
+        sub: Subscription?,
+        isInstalled: (String) -> Boolean,
+    ): Pair<PerAppMode, Set<String>> {
+        val user = settings.perAppMode to settings.perAppPackages
+        if (sub == null || (sub.perAppMode == null && sub.perAppPackages == null && sub.perAppPackagesAdd.isEmpty())) {
+            return user
+        }
+        val mode = sub.perAppMode ?: settings.perAppMode
+        val pkgs = (sub.perAppPackages?.toSet() ?: settings.perAppPackages) + sub.perAppPackagesAdd
+        if (mode == PerAppMode.PROXY_ONLY && pkgs.none(isInstalled)) return user
+        return mode to pkgs
+    }
+
     /**
      * Android's VpnService.Builder treats an absent allowlist as "all applications".
      * Reject an empty effective allowlist rather than accidentally widening the VPN scope.

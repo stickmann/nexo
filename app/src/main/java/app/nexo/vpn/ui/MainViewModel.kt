@@ -12,6 +12,7 @@ import app.nexo.vpn.data.ServerProfile
 import app.nexo.vpn.data.Store
 import app.nexo.vpn.data.Subscription
 import app.nexo.vpn.data.SubscriptionFetcher
+import app.nexo.vpn.data.SubscriptionMeta
 import app.nexo.vpn.data.SubscriptionUpdatePolicy
 import app.nexo.vpn.data.effectiveUserAgent
 import app.nexo.vpn.BuildConfig
@@ -259,7 +260,8 @@ class MainViewModel(
 
             val settings = Store.state.value.settings
             val r = SubscriptionFetcher.fetch(
-                getApplication(), current!!.url, current.id, settings.effectiveUserAgent, current.requestTimeoutSec
+                getApplication(), current!!.url, current.id, settings.effectiveUserAgent,
+                current.requestTimeoutSec, current.fallbackUrl,
             )
             var applied = false
             Store.update { st ->
@@ -292,12 +294,25 @@ class MainViewModel(
                             proxyPingTimeoutSec = r.meta.proxyPingTimeoutSec,
                             preferredIpType = r.meta.preferredIpType, muxQuic = r.meta.muxQuic,
                             requestTimeoutSec = r.meta.requestTimeoutSec, routingEnabled = r.meta.routingEnabled,
+                            pinned = r.meta.pinned,
+                            fallbackUrl = r.meta.fallbackUrl,
+                            subInfoText = r.meta.subInfoText, subInfoColor = r.meta.subInfoColor,
+                            subInfoButtonText = r.meta.subInfoButtonText, subInfoButtonLink = r.meta.subInfoButtonLink,
+                            subExpire = r.meta.subExpire, subExpireButtonLink = r.meta.subExpireButtonLink,
+                            excludeRoutes = r.meta.excludeRoutes,
+                            perAppMode = r.meta.perAppMode,
+                            perAppPackages = r.meta.perAppPackages,
+                            perAppPackagesAdd = r.meta.perAppPackagesAdd,
+                            xrayTunMtu = r.meta.xrayTunMtu,
                         )
                     },
                     selectedId = newSelected,
                 )
             }
-            if (applied && !silent) toast("«${r.meta.title.ifBlank { current.name }}»: ${r.servers.size} серверов")
+            if (applied) {
+                if (!silent) toast("«${r.meta.title.ifBlank { current.name }}»: ${r.servers.size} серверов")
+                offerUrlChange(sub.id, current.url, r.meta)
+            }
         } catch (e: CancellationException) {
             // Отмена (например, закрытие экрана) — не ошибка: не показываем сообщение и не глотаем её
             throw e
@@ -311,6 +326,27 @@ class MainViewModel(
 
     private fun showUpdateError(sub: Subscription, e: Exception) {
         toast("Ошибка обновления «${sub.name}»: ${e.message}")
+    }
+
+    /** Провайдер просит сменить адрес подписки (new-url/new-domain) — подтверждаем у пользователя. */
+    private fun offerUrlChange(subId: String, currentUrl: String, meta: SubscriptionMeta) {
+        val target = SubscriptionUpdatePolicy.resolveUrlChange(currentUrl, meta.newUrl, meta.newDomain) ?: return
+        _messages.tryEmit(
+            UiMessage(
+                text = "Провайдер просит сменить адрес подписки",
+                actionLabel = "Применить",
+                action = { applyUrlChange(subId, target) },
+            )
+        )
+    }
+
+    private fun applyUrlChange(subId: String, target: String) {
+        Store.update { st ->
+            st.copy(subscriptions = st.subscriptions.map {
+                if (it.id != subId) it else it.copy(url = target)
+            })
+        }
+        toast("Адрес подписки обновлён")
     }
 
     fun deleteSubscription(id: String) {

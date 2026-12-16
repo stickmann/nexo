@@ -210,6 +210,7 @@ private fun SubscriptionCard(sub: Subscription, onRenew: (android.content.Contex
             Spacer(Modifier.height(6.dp))
             Text(sub.announce, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface)
         }
+        SubInfoBlock(sub, context)
         if (RenewalPolicy.safeUrl(sub.webPageUrl) != null) {
             Spacer(Modifier.height(14.dp))
             val urgent = RenewalPolicy.isUrgent(sub)
@@ -226,6 +227,56 @@ private fun SubscriptionCard(sub: Subscription, onRenew: (android.content.Contex
                 Spacer(Modifier.width(8.dp))
                 Text("Продлить подписку", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
             }
+        }
+    }
+}
+
+/**
+ * Сообщения провайдера: sub-expire (скоро закончится) и sub-info-* (произвольный текст с кнопкой).
+ * Ссылки открываются только https/tg, как у кнопки продления. Если основная кнопка «Продлить
+ * подписку» уже есть, своей кнопки у уведомления о сроке нет — чтобы не было двух одинаковых.
+ */
+@Composable
+private fun SubInfoBlock(sub: Subscription, context: android.content.Context) {
+    val leftMs = sub.expire * 1000 - System.currentTimeMillis()
+    val showExpire = sub.subExpire && sub.expire > 0 && leftMs < 3 * 86_400_000L
+    val open = { link: String -> runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link))) } }
+    if (showExpire) {
+        val link = RenewalPolicy.safeUrl(sub.subExpireButtonLink)
+            ?.takeIf { RenewalPolicy.safeUrl(sub.webPageUrl) == null }
+        InfoBox(
+            text = if (leftMs < 0) "Подписка закончилась" else "Подписка скоро закончится",
+            color = Amber, bold = true,
+            buttonText = link?.let { "Продлить" }, onButton = { link?.let(open) },
+        )
+    } else if (sub.subInfoText.isNotBlank()) {
+        val color = when (sub.subInfoColor.lowercase()) {
+            "red" -> Red
+            "green" -> Green
+            else -> Accent
+        }
+        val link = RenewalPolicy.safeUrl(sub.subInfoButtonLink)
+        InfoBox(
+            text = sub.subInfoText, color = color, bold = false,
+            buttonText = sub.subInfoButtonText.takeIf { it.isNotBlank() && link != null },
+            onButton = { link?.let(open) },
+        )
+    }
+}
+
+@Composable
+private fun InfoBox(text: String, color: Color, bold: Boolean, buttonText: String?, onButton: () -> Unit) {
+    Spacer(Modifier.height(10.dp))
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(color.copy(alpha = 0.14f)).padding(12.dp),
+    ) {
+        Text(text, color = color, fontSize = 13.sp, fontWeight = if (bold) FontWeight.SemiBold else FontWeight.Normal)
+        if (buttonText != null) {
+            Spacer(Modifier.height(4.dp))
+            Text(
+                buttonText, color = color, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.clickable(onClick = onButton),
+            )
         }
     }
 }

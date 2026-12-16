@@ -58,4 +58,20 @@ data class SubscriptionMeta(
     /** 0 — провайдер не задал. */
     val requestTimeoutSec: Int = 0,
     val routingEnabled: Boolean = true,
+    val pinned: Boolean = false,
+    val fallbackUrl: String = "",
+    val subInfoText: String = "",
+    val subInfoColor: String = "",
+    val subInfoButtonText: String = "",
+    val subInfoButtonLink: String = "",
+    val subExpire: Boolean = false,
+    val subExpireButtonLink: String = "",
+    val newUrl: String = "",
+    val newDomain: String = "",
+    val excludeRoutes: List<String> = emptyList(),
+    val perAppMode: PerAppMode? = null,
+    val perAppPackages: List<String>? = null,
+    /** per-app-proxy-list-add: дополняет список приложений пользователя, а не заменяет его. */
+    val perAppPackagesAdd: List<String> = emptyList(),
+    val xrayTunMtu: Int? = null,
 )

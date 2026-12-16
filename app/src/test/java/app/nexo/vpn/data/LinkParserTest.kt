@@ -42,6 +42,102 @@ class LinkParserTest {
     }
 
     @Test
+    fun serverDescriptionFromFragment() {
+        val p = LinkParser.parse(
+            "vless://$uuid@s.example.com:443?type=tcp#MyServer?serverDescription=${b64("Happ the best")}"
+        )!!
+        assertEquals("MyServer", p.remark)
+        assertEquals("Happ the best", p.serverDescription)
+    }
+
+    @Test
+    fun serverDescriptionPlainText() {
+        val p = LinkParser.parse("vless://$uuid@s.example.com:443?type=tcp#MyServer?serverDescription=Hello")!!
+        assertEquals("Hello", p.serverDescription)
+    }
+
+    @Test
+    fun serverDescriptionPlainWordNotDecodedAsBase64() {
+        // «test» и «Germany1» формально похожи на base64, но декодируются в мусор — оставляем как есть
+        listOf("test", "Germany1", "Fast").forEach { word ->
+            val p = LinkParser.parse("vless://$uuid@s.example.com:443?type=tcp#S?serverDescription=$word")!!
+            assertEquals(word, p.serverDescription)
+        }
+    }
+
+    @Test
+    fun questionMarkInNameIsKept() {
+        val p = LinkParser.parse("vless://$uuid@s.example.com:443?type=tcp#Как дела?")!!
+        assertEquals("Как дела?", p.remark)
+        assertEquals("", p.serverDescription)
+    }
+
+    @Test
+    fun socksBase64UserInfo() {
+        val p = LinkParser.parse("socks://${b64("user1:pass2")}@proxy.example.com:1080#S")!!
+        assertEquals("user1", p.socksUser)
+        assertEquals("pass2", p.secret)
+    }
+
+    @Test
+    fun socksParse() {
+        val p = LinkParser.parse("socks://user1:pass2@proxy.example.com:1080#SOCKS US")!!
+        assertEquals(Protocol.SOCKS, p.protocol)
+        assertEquals("proxy.example.com", p.address)
+        assertEquals(1080, p.port)
+        assertEquals("user1", p.socksUser)
+        assertEquals("pass2", p.secret)
+        assertEquals("SOCKS US", p.remark)
+    }
+
+    @Test
+    fun wireGuardParse() {
+        val p = LinkParser.parse("wireguard://privkey123@10.0.0.1:51820?publickey=pubkey456#WG")!!
+        assertEquals(Protocol.WIREGUARD, p.protocol)
+        assertEquals("10.0.0.1", p.address)
+        assertEquals(51820, p.port)
+        assertEquals("privkey123", p.secret)
+        assertEquals("pubkey456", p.publicKey)
+        assertEquals("WG", p.remark)
+    }
+
+    @Test
+    fun hysteria2Parse() {
+        val p = LinkParser.parse(
+            "hysteria2://pass123@h.example.com:443?insecure=1&sni=www.example.com&obfs=salamander&obfs-password=obs123#HY2"
+        )!!
+        assertEquals(Protocol.HYSTERIA2, p.protocol)
+        assertEquals("h.example.com", p.address)
+        assertEquals(443, p.port)
+        assertEquals("pass123", p.secret)
+        assertEquals("www.example.com", p.sni)
+        assertEquals(true, p.allowInsecure)
+        assertEquals("salamander", p.security)
+        assertEquals("obs123", p.obfsPassword)
+        assertEquals("tls", p.tls)
+        assertEquals("Hysteria2 · QUIC", p.summary)
+    }
+
+    @Test
+    fun customConfigParse() {
+        val json = """{"remarks":"Мой конфиг","outbounds":[{"protocol":"freedom"}]}"""
+        val p = LinkParser.parseCustomConfigs(json).single()
+        assertEquals(Protocol.CUSTOM, p.protocol)
+        assertEquals("Мой конфиг", p.remark)
+        assertTrue(LinkParser.parseCustomConfigs("vless://abc").isEmpty())
+        // без outbounds это не конфиг Xray
+        assertTrue(LinkParser.parseCustomConfigs("""{"foo":1}""").isEmpty())
+    }
+
+    @Test
+    fun customConfigArray() {
+        val json = """[{"remarks":"A","outbounds":[{"protocol":"freedom"}]},{"outbounds":[{"protocol":"freedom"}]},{"x":1}]"""
+        val list = LinkParser.parseCustomConfigs(json)
+        assertEquals(listOf("A", "Custom JSON 2"), list.map { it.remark })
+        assertEquals(1, LinkParser.parseCustomConfigs(json, limit = 1).size)
+    }
+
+    @Test
     fun vlessWebSocketTlsDecodesPathAndHost() {
         val p = LinkParser.parse(
             "vless://$uuid@cdn.example.com:443?type=ws&security=tls&host=ws.example.com" +
@@ -170,7 +266,7 @@ class LinkParserTest {
     @Test
     fun unsupportedSchemesReturnNull() {
         assertNull(LinkParser.parse("https://example.com"))
-        assertNull(LinkParser.parse("hysteria2://x@y:1"))
+        assertNull(LinkParser.parse("ssr://x@y:1"))
     }
 
     @Test
