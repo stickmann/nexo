@@ -73,17 +73,22 @@ Release-сборка минифицируется R8 (правила в `app/pro
 app/src/main/java/app/nexo/vpn/
 ├── NexoApp.kt                  инициализация хранилища и ядра
 ├── data/
-│   ├── Models.kt               сервер, подписка, настройки
+│   ├── Models.kt               сервер, подписка, настройки, политика кнопки продления
 │   ├── Store.kt                хранение состояния (JSON через AtomicFile, с восстановлением при сбое)
 │   ├── LinkParser.kt           vless:// vmess:// trojan:// ss:// + base64-подписки
-│   └── SubscriptionFetcher.kt  загрузка подписок и их метаданных
+│   ├── SubscriptionFetcher.kt  загрузка подписок (HTTPS, лимиты, перенаправления)
+│   ├── SubscriptionMeta.kt     параметры подписки от провайдера
+│   └── MetaParams.kt           разбор параметров из заголовков и тела подписки
 ├── core/
-│   ├── XrayConfigBuilder.kt    генерация конфигурации Xray
+│   ├── XrayConfigBuilder.kt    генерация конфигурации Xray (маршрутизация, «Обход РФ»)
 │   └── Geo.kt                  потокобезопасная установка geo-файлов
 ├── vpn/
 │   ├── NexoVpnService.kt       VpnService + ядро Xray (TUN)
 │   └── VpnTileService.kt       плитка быстрых настроек
-└── ui/                         Jetpack Compose: главная, серверы, настройки, выбор приложений
+├── update/
+│   └── Updater.kt              обновление приложения из GitHub Releases
+└── ui/                         Jetpack Compose: главная, серверы, настройки, выбор приложений;
+                                CountryFlags.kt — флаги стран по имени сервера
 ```
 
 ## Свои настройки
