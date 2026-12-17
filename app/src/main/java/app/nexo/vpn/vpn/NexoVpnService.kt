@@ -25,6 +25,7 @@ import app.nexo.vpn.data.MuxQuic
 import app.nexo.vpn.data.PreferredIpType
 import app.nexo.vpn.data.PerAppMode
 import app.nexo.vpn.data.PerAppPolicy
+import app.nexo.vpn.data.ProviderRouting
 import app.nexo.vpn.data.Store
 import app.nexo.vpn.ui.MainActivity
 import kotlinx.coroutines.CoroutineScope
@@ -149,11 +150,12 @@ class NexoVpnService : VpnService() {
                     // Geo.prepare() is asynchronous; wait for a complete, verified install before
                     // building a geoip-based routing config.
                     val geoAvailable = Geo.ensurePrepared(this@NexoVpnService)
+                    val (routingEnabled, routingProfile) = ProviderRouting.resolve(settings, sub)
                     val config = XrayConfigBuilder.build(
                         profile, settings, geoAvailable,
-                        sub?.muxQuic ?: MuxQuic.REJECT, sub?.routingEnabled ?: true,
+                        sub?.muxQuic ?: MuxQuic.REJECT, routingEnabled,
                         sub?.preferredIpType ?: PreferredIpType.AUTO, sub?.excludeRoutes ?: emptyList(),
-                        mtu,
+                        mtu, routingProfile,
                     )
                     val core = Libv2ray.newCoreController(callback)
                     controller = core

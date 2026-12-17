@@ -4,7 +4,9 @@ import app.nexo.vpn.data.AppSettings
 import app.nexo.vpn.data.MuxQuic
 import app.nexo.vpn.data.PreferredIpType
 import app.nexo.vpn.data.Protocol
+import app.nexo.vpn.data.DnsEndpoint
 import app.nexo.vpn.data.RoutingMode
+import app.nexo.vpn.data.RoutingProfile
 import app.nexo.vpn.data.ServerProfile
 import org.json.JSONArray
 import org.json.JSONObject
@@ -34,6 +36,8 @@ object XrayConfigBuilder {
         preferredIpType: PreferredIpType = PreferredIpType.AUTO,
         excludeRoutes: List<String> = emptyList(),
         tunMtu: Int = 1500,
+        /** Профиль маршрутизации провайдера: если задан, заменяет режим пользователя (см. ProviderRouting). */
+        routingProfile: RoutingProfile? = null,
     ): String {
         if (p.protocol == Protocol.CUSTOM) return customConfig(p, s, tunMtu)
         val routing = when {
@@ -84,34 +88,101 @@ object XrayConfigBuilder {
         if (excluded.isNotEmpty()) {
             rules.put(JSONObject().put("type", "field").put("ip", JSONArray(excluded)).put("outboundTag", "direct"))
         }
-        if (routing != RoutingMode.GLOBAL) {
+        if (routingProfile != null) {
+            profileRules(routingProfile, geoAvailable).forEach { rules.put(it) }
+        } else if (routing != RoutingMode.GLOBAL) {
             rules.put(JSONObject().put("type", "field").put("ip", JSONArray(privateCidrs)).put("outboundTag", "direct"))
         }
-        if (routing == RoutingMode.BYPASS_RU) {
+        if (routingProfile == null && routing == RoutingMode.BYPASS_RU) {
             rules.put(JSONObject().put("type", "field").put("domain", JSONArray(ruBlocked)).put("outboundTag", "proxy"))
             rules.put(JSONObject().put("type", "field").put("domain", JSONArray(ruDomains)).put("outboundTag", "direct"))
             rules.put(JSONObject().put("type", "field").put("ip", arr("geoip:ru")).put("outboundTag", "direct"))
         }
 
-        val dnsServers = JSONArray()
-        if (routing == RoutingMode.BYPASS_RU) {
+        val dns = if (routingProfile != null) profileDns(routingProfile, geoAvailable) else JSONObject()
+        val dnsServers = dns.optJSONArray("servers") ?: JSONArray()
+        if (routingProfile == null && routing == RoutingMode.BYPASS_RU) {
             dnsServers.put(JSONObject().put("address", "77.88.8.8").put("domains", JSONArray(ruDomains)))
         }
-        s.dns.split(',', ' ', ';').map { it.trim() }.filter { it.isNotEmpty() }
-            .ifEmpty { listOf("1.1.1.1") }
-            .forEach { dnsServers.put(it) }
+        if (routingProfile == null) {
+            s.dns.split(',', ' ', ';').map { it.trim() }.filter { it.isNotEmpty() }
+                .ifEmpty { listOf("1.1.1.1") }
+                .forEach { dnsServers.put(it) }
+        }
+        val domainStrategy = when {
+            routingProfile != null -> routingProfile.domainStrategy
+            routing == RoutingMode.BYPASS_RU -> "IPIfNonMatch"
+            else -> "AsIs"
+        }
 
         return JSONObject()
             .put("log", JSONObject().put("loglevel", s.logLevel))
-            .put("dns", JSONObject().put("servers", dnsServers).put("queryStrategy", queryStrategy(s, preferredIpType)))
+            .put("dns", dns.put("servers", dnsServers).put("queryStrategy", queryStrategy(s, preferredIpType)))
             .put("inbounds", inbounds)
             .put("outbounds", outbounds)
             .put(
                 "routing", JSONObject()
-                    .put("domainStrategy", if (routing == RoutingMode.BYPASS_RU) "IPIfNonMatch" else "AsIs")
+                    .put("domainStrategy", domainStrategy)
                     .put("rules", rules)
             )
             .toString()
+    }
+
+    /**
+     * Правила профиля провайдера в порядке routeOrder: в каждой группе сначала домены, затем IP.
+     * Записи geoip:/geosite: пропускаются, если geo-файлов нет — иначе ядро не запустится.
+     * При globalProxy = false всё, что не попало в правила, идёт напрямую.
+     */
+    private fun profileRules(r: RoutingProfile, geo: Boolean): List<JSONObject> {
+        fun keep(list: List<String>) = list.filter { geo || !(it.startsWith("geoip:") || it.startsWith("geosite:")) }
+        val out = mutableListOf<JSONObject>()
+        for (group in r.routeOrder) {
+            val (sites, ips) = when (group) {
+                "block" -> r.blockSites to r.blockIp
+                "direct" -> r.directSites to r.directIp
+                else -> r.proxySites to r.proxyIp
+            }
+            keep(sites).takeIf { it.isNotEmpty() }?.let {
+                out += JSONObject().put("type", "field").put("domain", JSONArray(it)).put("outboundTag", group)
+            }
+            keep(ips).takeIf { it.isNotEmpty() }?.let {
+                out += JSONObject().put("type", "field").put("ip", JSONArray(it)).put("outboundTag", group)
+            }
+        }
+        if (!r.globalProxy) {
+            out += JSONObject().put("type", "field").put("network", "tcp,udp").put("outboundTag", "direct")
+        }
+        return out
+    }
+
+    /**
+     * DNS профиля: «внутренний» (domestic) сервер — для доменов из directSites и напрямую,
+     * «внешний» (remote) — для остального. DoH задаётся адресом https://…, иначе — по IP.
+     */
+    private fun profileDns(r: RoutingProfile, geo: Boolean): JSONObject {
+        val hosts = JSONObject()
+        r.dnsHosts.forEach { (h, ip) -> hosts.put(h, ip) }
+        fun address(e: DnsEndpoint, local: Boolean): String {
+            if (e.type.equals("DoH", true) && e.domain.startsWith("https://")) {
+                // Хост DoH должен разрешаться без самого DNS: подставляем IP из профиля, если его нет в hosts
+                val host = e.domain.removePrefix("https://").substringBefore('/').substringBefore(':')
+                if (!hosts.has(host) && e.ip.isNotBlank() && !isIpOrCidr(host)) hosts.put(host, e.ip)
+                return if (local) "https+local://" + e.domain.removePrefix("https://") else e.domain
+            }
+            return e.ip
+        }
+        val servers = JSONArray()
+        val directSites = r.directSites.filter { geo || !it.startsWith("geosite:") }
+        if (directSites.isNotEmpty()) {
+            servers.put(
+                JSONObject().put("address", address(r.domesticDns, local = true))
+                    .put("domains", JSONArray(directSites)).put("skipFallback", true)
+            )
+        }
+        servers.put(address(r.remoteDns, local = false))
+        val dns = JSONObject().put("servers", servers)
+        if (hosts.length() > 0) dns.put("hosts", hosts)
+        return dns
     }
 
     /** Минимальный конфиг для замера задержки (Libv2ray.measureOutboundDelay). */

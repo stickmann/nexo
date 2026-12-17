@@ -27,7 +27,8 @@ internal object MetaParams {
         var preferredIpType = PreferredIpType.AUTO
         var muxQuic = MuxQuic.REJECT
         var requestTimeoutSec = 0
-        var routingEnabled = true
+        var routingEnabled: Boolean? = null
+        var routingProfile: RoutingProfile? = null
         var pinned = false
         var fallbackUrl = ""
         var subInfoText = ""
@@ -100,7 +101,8 @@ internal object MetaParams {
     private val fields: List<Field> = listOf(
         Field(listOf("profile-title")) { b, raw -> b.title = SubscriptionFetcher.decodeTitle(raw) },
         Field(listOf("profile-update-interval")) { b, raw ->
-            b.updateIntervalHours = raw.trim().toIntOrNull() ?: 0
+            // Границы как в интерфейсе Happ: 1–730 часов; иное считается «не задано».
+            b.updateIntervalHours = raw.trim().toIntOrNull()?.takeIf { it in 1..730 } ?: 0
         },
         Field(listOf("support-url")) { b, raw -> b.supportUrl = raw.trim() },
         Field(listOf("announce")) { b, raw -> b.announce = SubscriptionFetcher.decodeTitle(raw) },
@@ -123,6 +125,7 @@ internal object MetaParams {
         Field(listOf("mux-quic")) { b, raw -> muxQuicValues[raw.trim().lowercase()]?.let { b.muxQuic = it } },
         Field(listOf("subscription-request-timeout")) { b, raw -> b.requestTimeoutSec = timeoutSec(raw) },
         Field(listOf("routing-enable")) { b, raw -> b.routingEnabled = bool(raw) },
+        Field(listOf("routing")) { b, raw -> b.routingProfile = RoutingProfileParser.parse(raw) },
         Field(listOf("subscription-pin")) { b, raw -> b.pinned = bool(raw) },
         Field(listOf("fallback-url")) { b, raw -> b.fallbackUrl = raw.trim() },
         Field(listOf("sub-info-text")) { b, raw ->
@@ -178,6 +181,7 @@ internal object MetaParams {
             muxQuic = b.muxQuic,
             requestTimeoutSec = b.requestTimeoutSec,
             routingEnabled = b.routingEnabled,
+            routingProfile = b.routingProfile,
             pinned = b.pinned,
             fallbackUrl = b.fallbackUrl,
             subInfoText = b.subInfoText,

@@ -5,6 +5,7 @@ import app.nexo.vpn.core.XrayConfigBuilder
 import app.nexo.vpn.data.AppSettings
 import app.nexo.vpn.data.LinkParser
 import app.nexo.vpn.data.RoutingMode
+import app.nexo.vpn.data.RoutingProfileParser
 import libv2ray.CoreCallbackHandler
 import libv2ray.Libv2ray
 import org.json.JSONArray
@@ -83,6 +84,25 @@ class CoreTest {
         val profile = LinkParser.parse(samples.getValue("vless-reality-vision"))!!
         startAndStop(XrayConfigBuilder.build(profile, AppSettings(routing = RoutingMode.BYPASS_RU), geoAvailable = true))
             ?.let { fail("Режим «Обход РФ»: $it") }
+    }
+
+    @Test
+    fun coreAcceptsProviderRoutingProfile() {
+        waitFor(15_000, "копирование geoip.dat") { File(appContext.filesDir, "geoip.dat").exists() }
+        val server = LinkParser.parse(samples.getValue("vless-reality-vision"))!!
+        // Полный профиль из экспорта Happ и профиль с DoH, geo-записями и Global Proxy выключенным
+        val full = RoutingProfileParser.parse(ProviderProfiles.HAPP_EXPORT)!!
+        val custom = RoutingProfileParser.parse(
+            """{"name":"T","globalproxy":false,"domainstrategy":"IPOnDemand","routeorder":"proxy-direct-block",""" +
+                """"remotednstype":"DoH","remotednsdomain":"https://cloudflare-dns.com/dns-query","remotednsip":"1.1.1.1",""" +
+                """"domesticdnstype":"DoH","domesticdnsdomain":"https://dns.google/dns-query","domesticdnsip":"8.8.8.8",""" +
+                """"directsites":["geosite:category-ru","domain:example.ru"],"directip":["geoip:ru","10.0.0.0/8"],""" +
+                """"blocksites":["keyword:ads"],"proxysites":["full:www.example.com"],"proxyip":["2001:db8::/32"]}"""
+        )!!
+        listOf(full, custom).forEach { rp ->
+            startAndStop(XrayConfigBuilder.build(server, AppSettings(), geoAvailable = true, routingProfile = rp))
+                ?.let { fail("Профиль провайдера «${rp.name}»: $it") }
+        }
     }
 
     /** Запускает ядро без TUN (только socks-вход) и останавливает. Возвращает текст ошибки или null. */

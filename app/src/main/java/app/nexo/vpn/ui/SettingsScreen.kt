@@ -56,6 +56,20 @@ fun SettingsScreen(vm: MainViewModel, openAppPicker: () -> Unit, modifier: Modif
         TopAppBar(title = { Text("Настройки") }, colors = TopAppBarDefaults.topAppBarColors(containerColor = Bg))
         Column(Modifier.verticalScroll(rememberScrollState())) {
             Section("Маршрутизация")
+            SwitchItem(
+                "Маршрутизация от провайдера",
+                "Применять правила, которые присылает подписка",
+                !s.ignoreProviderRouting,
+            ) { v -> vm.updateSettings { it.copy(ignoreProviderRouting = !v) } }
+            if (!s.ignoreProviderRouting) {
+                state.subscriptions.filter { it.routingEnabled && it.routingProfile != null }.forEach { sub ->
+                    ListItem(
+                        headlineContent = { Text("«${sub.name}»: профиль «${sub.routingProfile!!.name}»") },
+                        supportingContent = { Text("Для серверов этой подписки действует профиль провайдера, а не режим ниже") },
+                        colors = itemColors,
+                    )
+                }
+            }
             RoutingMode.entries.forEach { mode ->
                 val enabled = mode != RoutingMode.BYPASS_RU || geo
                 ListItem(
