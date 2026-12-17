@@ -37,6 +37,7 @@ import app.nexo.vpn.data.defaultUserAgent
 import app.nexo.vpn.data.effectiveUserAgent
 import app.nexo.vpn.core.Geo
 import app.nexo.vpn.data.PerAppMode
+import app.nexo.vpn.data.PingSetting
 import app.nexo.vpn.data.RoutingMode
 import app.nexo.vpn.data.Store
 
@@ -116,6 +117,16 @@ fun SettingsScreen(vm: MainViewModel, openAppPicker: () -> Unit, openLogs: () ->
                 "При переходе между Wi-Fi и мобильной сетью соединение восстанавливается само",
                 s.reconnectOnNetworkChange,
             ) { v -> vm.updateSettings { it.copy(reconnectOnNetworkChange = v) } }
+            Section("Проверка задержки")
+            PingSetting.entries.forEach { mode ->
+                ListItem(
+                    headlineContent = { Text(mode.title) },
+                    supportingContent = { Text(mode.hint) },
+                    leadingContent = { RadioButton(selected = s.pingType == mode, onClick = null) },
+                    colors = itemColors,
+                    modifier = Modifier.clickable { vm.updateSettings { it.copy(pingType = mode) } },
+                )
+            }
             ListItem(
                 headlineContent = { Text("URL проверки задержки") },
                 supportingContent = { Text(s.pingUrl) },

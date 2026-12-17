@@ -4,7 +4,7 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
-import app.nexo.vpn.core.XrayConfigBuilder
+import app.nexo.vpn.core.Pinger
 import app.nexo.vpn.data.AppSettings
 import app.nexo.vpn.data.LinkParser
 import app.nexo.vpn.data.ServerProfile
@@ -310,14 +310,14 @@ class MainViewModel(
 
     fun pingAll(servers: List<ServerProfile> = Store.state.value.servers) {
         val settings = Store.state.value.settings
+        val subs = Store.state.value.subscriptions.associateBy { it.id }
         val sem = Semaphore(8)
         servers.forEach { Store.setPing(it.id, Store.PING_TESTING) }
         servers.forEach { p ->
             viewModelScope.launch(Dispatchers.IO) {
                 sem.withPermit {
-                    val d = runCatching {
-                        Libv2ray.measureOutboundDelay(XrayConfigBuilder.buildForPing(p, settings), settings.pingUrl)
-                    }.onFailure { android.util.Log.w("Nexo", "ping ${p.remark}: ${it.message}") }.getOrDefault(-1L)
+                    val sub = p.subId?.let { id -> subs[id] }
+                    val d = Pinger.measure(p, settings, sub)
                     Store.setPing(p.id, if (d > 0) d else Store.PING_FAILED)
                 }
             }

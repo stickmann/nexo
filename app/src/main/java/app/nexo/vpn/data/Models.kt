@@ -178,6 +178,8 @@ data class AppSettings(
     val ignoreProviderRouting: Boolean = false,
     /** Перезапускать ядро при смене сети (Wi-Fi ↔ мобильная), чтобы соединение не «зависало». */
     val reconnectOnNetworkChange: Boolean = true,
+    /** Способ проверки задержки: как у провайдера (ping-type), через прокси или TCP. */
+    val pingType: PingSetting = PingSetting.AUTO,
 )
 
 /** User-Agent для запросов подписок: свой или «Nexo/<текущая версия>». */
