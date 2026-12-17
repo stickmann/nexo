@@ -44,7 +44,7 @@ private class EditField(val title: String, val value: String, val apply: (String
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(vm: MainViewModel, openAppPicker: () -> Unit, modifier: Modifier = Modifier) {
+fun SettingsScreen(vm: MainViewModel, openAppPicker: () -> Unit, openLogs: () -> Unit, modifier: Modifier = Modifier) {
     val state by Store.state.collectAsStateWithLifecycle()
     val s = state.settings
     val context = LocalContext.current
@@ -111,6 +111,11 @@ fun SettingsScreen(vm: MainViewModel, openAppPicker: () -> Unit, modifier: Modif
             )
             SwitchItem("IPv6", "Маршрутизировать IPv6-трафик", s.ipv6) { v -> vm.updateSettings { it.copy(ipv6 = v) } }
             SwitchItem("Mux", "Мультиплексирование (не для XTLS Vision)", s.mux) { v -> vm.updateSettings { it.copy(mux = v) } }
+            SwitchItem(
+                "Переподключаться при смене сети",
+                "При переходе между Wi-Fi и мобильной сетью соединение восстанавливается само",
+                s.reconnectOnNetworkChange,
+            ) { v -> vm.updateSettings { it.copy(reconnectOnNetworkChange = v) } }
             ListItem(
                 headlineContent = { Text("URL проверки задержки") },
                 supportingContent = { Text(s.pingUrl) },
@@ -121,7 +126,7 @@ fun SettingsScreen(vm: MainViewModel, openAppPicker: () -> Unit, modifier: Modif
             )
 
             Section("Подписки")
-            SwitchItem("Автообновление", "Обновлять подписки при запуске по интервалу провайдера", s.autoUpdateSubs) { v ->
+            SwitchItem("Автообновление", "Обновлять подписки в фоне по интервалу провайдера (по умолчанию раз в 12 часов)", s.autoUpdateSubs) { v ->
                 vm.updateSettings { it.copy(autoUpdateSubs = v) }
             }
             ListItem(
@@ -134,6 +139,15 @@ fun SettingsScreen(vm: MainViewModel, openAppPicker: () -> Unit, modifier: Modif
                         vm.updateSettings { it.copy(userAgent = if (v == defaultUserAgent()) "" else v) }
                     }
                 },
+            )
+
+            Section("Диагностика")
+            ListItem(
+                headlineContent = { Text("Журнал") },
+                supportingContent = { Text("Сообщения ядра и приложения · уровень ${s.logLevel}") },
+                trailingContent = { Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null) },
+                colors = itemColors,
+                modifier = Modifier.clickable(onClick = openLogs),
             )
 
             Section("О приложении")

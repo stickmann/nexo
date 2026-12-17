@@ -5,16 +5,16 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import app.nexo.vpn.core.XrayConfigBuilder
-import app.nexo.vpn.data.AutoConnectType
 import app.nexo.vpn.data.AppSettings
 import app.nexo.vpn.data.LinkParser
 import app.nexo.vpn.data.ServerProfile
 import app.nexo.vpn.data.Store
 import app.nexo.vpn.data.Subscription
-import app.nexo.vpn.data.SubscriptionFetcher
 import app.nexo.vpn.data.SubscriptionMeta
+import app.nexo.vpn.data.SubscriptionFetcher
 import app.nexo.vpn.data.SubscriptionUpdatePolicy
-import app.nexo.vpn.data.effectiveUserAgent
+import app.nexo.vpn.data.SubscriptionUpdater
+import app.nexo.vpn.data.SubscriptionWorker
 import app.nexo.vpn.BuildConfig
 import app.nexo.vpn.update.AppRelease
 import app.nexo.vpn.update.Updater
@@ -28,11 +28,9 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import libv2ray.Libv2ray
 
@@ -119,18 +117,12 @@ class MainViewModel(
     private var downloadJob: Job? = null
 
 
-    // A refresh for one subscription must not overlap another refresh for the same ID.
-    private val subscriptionLocks = ConcurrentHashMap<String, Mutex>()
     private val activeSubscriptionUpdates = AtomicInteger(0)
 
     init {
         val s = Store.state.value
         if (s.settings.autoUpdateSubs && s.subscriptions.isNotEmpty()) {
-            val now = System.currentTimeMillis()
-            val due = s.subscriptions.filter {
-                val hours = it.updateIntervalHours.takeIf { h -> h > 0 } ?: 12
-                now - it.lastUpdated > hours * 3_600_000L
-            }
+            val due = SubscriptionUpdater.due(s.subscriptions)
             if (due.isNotEmpty()) viewModelScope.launch { due.forEach { update(it, silent = true) } }
         }
         if (s.settings.checkAppUpdates && System.currentTimeMillis() - s.lastAppUpdateCheck > 12 * 3_600_000L) {
@@ -245,74 +237,16 @@ class MainViewModel(
     }
 
     private suspend fun update(sub: Subscription, silent: Boolean) {
-        val lock = subscriptionLocks.getOrPut(sub.id) { Mutex() }
-        // Skip duplicate refreshes instead of queuing stale requests behind an in-flight one.
-        if (!lock.tryLock()) {
-            // Обновление уже идёт (например, автообновление при запуске): сообщаем, а не молчим
-            if (!silent) toast("«${sub.name}» уже обновляется")
-            return
-        }
         updating.value = activeSubscriptionUpdates.incrementAndGet() > 0
         try {
-            // The subscription may have been deleted or edited before this coroutine started.
-            val current = Store.state.value.subscriptions.firstOrNull { it.id == sub.id }
-            if (!SubscriptionUpdatePolicy.canApply(current, sub)) return
-
-            val settings = Store.state.value.settings
-            val r = SubscriptionFetcher.fetch(
-                getApplication(), current!!.url, current.id, settings.effectiveUserAgent,
-                current.requestTimeoutSec, current.fallbackUrl,
-            )
-            var applied = false
-            Store.update { st ->
-                val active = st.subscriptions.firstOrNull { it.id == sub.id }
-                // A delete or URL change while the network request was running invalidates its result.
-                if (!SubscriptionUpdatePolicy.canApply(active, current)) return@update st
-
-                applied = true
-                val old = st.selected
-                val newSelected = when {
-                    r.meta.autoConnect && old?.subId != sub.id ->
-                        autoConnectServer(r.servers, r.meta.autoConnectType, Store.pings.value) ?: r.servers.first().id
-                    old == null -> r.servers.first().id
-                    old.subId == sub.id -> (r.servers.firstOrNull { it.remark == old.remark } ?: r.servers.first()).id
-                    else -> old.id
+            when (val r = SubscriptionUpdater.update(getApplication(), sub)) {
+                is SubscriptionUpdater.Outcome.Applied -> {
+                    if (!silent) toast("«${r.title}»: ${r.serverCount} серверов")
+                    offerUrlChange(sub.id, r.previousUrl, r.meta)
                 }
-                st.copy(
-                    servers = st.servers.filter { it.subId != sub.id } + r.servers,
-                    subscriptions = st.subscriptions.map {
-                        if (it.id != sub.id) it else it.copy(
-                            name = r.meta.title.ifBlank { it.name },
-                            lastUpdated = System.currentTimeMillis(),
-                            upload = r.meta.upload, download = r.meta.download,
-                            total = r.meta.total, expire = r.meta.expire,
-                            updateIntervalHours = SubscriptionUpdatePolicy.updateInterval(it.updateIntervalHours, r.meta.updateIntervalHours),
-                            supportUrl = r.meta.supportUrl, announce = r.meta.announce,
-                            webPageUrl = r.meta.webPageUrl, sortType = r.meta.sortType,
-                            autoConnect = r.meta.autoConnect, autoConnectType = r.meta.autoConnectType,
-                            pingType = r.meta.pingType, proxyPingMode = r.meta.proxyPingMode,
-                            proxyPingTimeoutSec = r.meta.proxyPingTimeoutSec,
-                            preferredIpType = r.meta.preferredIpType, muxQuic = r.meta.muxQuic,
-                            requestTimeoutSec = r.meta.requestTimeoutSec, routingEnabled = r.meta.routingEnabled ?: it.routingEnabled,
-                            routingProfile = r.meta.routingProfile ?: it.routingProfile,
-                            pinned = r.meta.pinned,
-                            fallbackUrl = r.meta.fallbackUrl,
-                            subInfoText = r.meta.subInfoText, subInfoColor = r.meta.subInfoColor,
-                            subInfoButtonText = r.meta.subInfoButtonText, subInfoButtonLink = r.meta.subInfoButtonLink,
-                            subExpire = r.meta.subExpire, subExpireButtonLink = r.meta.subExpireButtonLink,
-                            excludeRoutes = r.meta.excludeRoutes,
-                            perAppMode = r.meta.perAppMode,
-                            perAppPackages = r.meta.perAppPackages,
-                            perAppPackagesAdd = r.meta.perAppPackagesAdd,
-                            xrayTunMtu = r.meta.xrayTunMtu,
-                        )
-                    },
-                    selectedId = newSelected,
-                )
-            }
-            if (applied) {
-                if (!silent) toast("«${r.meta.title.ifBlank { current.name }}»: ${r.servers.size} серверов")
-                offerUrlChange(sub.id, current.url, r.meta)
+                // Обновление уже идёт (например, фоновое): сообщаем, а не молчим
+                SubscriptionUpdater.Outcome.Busy -> if (!silent) toast("«${sub.name}» уже обновляется")
+                SubscriptionUpdater.Outcome.Discarded -> Unit
             }
         } catch (e: CancellationException) {
             // Отмена (например, закрытие экрана) — не ошибка: не показываем сообщение и не глотаем её
@@ -321,7 +255,6 @@ class MainViewModel(
             if (!silent) showUpdateError(sub, e)
         } finally {
             updating.value = activeSubscriptionUpdates.decrementAndGet() > 0
-            lock.unlock()
         }
     }
 
@@ -370,7 +303,9 @@ class MainViewModel(
     }
 
     fun updateSettings(block: (AppSettings) -> AppSettings) {
+        val before = Store.state.value.settings.autoUpdateSubs
         Store.update { it.copy(settings = block(it.settings)) }
+        if (Store.state.value.settings.autoUpdateSubs != before) SubscriptionWorker.schedule(getApplication())
     }
 
     fun pingAll(servers: List<ServerProfile> = Store.state.value.servers) {
@@ -396,20 +331,6 @@ class MainViewModel(
             .mapNotNull { s -> pings[s.id]?.takeIf { it > 0 }?.let { s to it } }
             .minByOrNull { it.second }?.first
         if (best == null) toast("Сначала проверьте пинг") else select(best)
-    }
-
-    /** Сервер для авто-подключения по subscription-autoconnect-type. */
-    private fun autoConnectServer(
-        servers: List<ServerProfile>,
-        type: AutoConnectType,
-        pings: Map<String, Long>,
-    ): String? = when (type) {
-        AutoConnectType.RANDOM -> servers.randomOrNull()?.id
-        AutoConnectType.LOWEST_DELAY -> servers
-            .mapNotNull { s -> pings[s.id]?.takeIf { it > 0 }?.let { s to it } }
-            .minByOrNull { it.second }?.first?.id
-            ?: servers.firstOrNull()?.id
-        AutoConnectType.LASTUSED -> servers.firstOrNull()?.id
     }
 
     fun coreVersion(): String = runCatching { Libv2ray.checkVersionX() }.getOrDefault("—")

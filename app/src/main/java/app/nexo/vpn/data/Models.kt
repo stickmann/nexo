@@ -176,6 +176,8 @@ data class AppSettings(
     val checkAppUpdates: Boolean = true,
     /** Не применять маршрутизацию из подписки (как Ignore routing import в Happ). */
     val ignoreProviderRouting: Boolean = false,
+    /** Перезапускать ядро при смене сети (Wi-Fi ↔ мобильная), чтобы соединение не «зависало». */
+    val reconnectOnNetworkChange: Boolean = true,
 )
 
 /** User-Agent для запросов подписок: свой или «Nexo/<текущая версия>». */
