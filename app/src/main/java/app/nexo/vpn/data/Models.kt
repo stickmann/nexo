@@ -168,8 +168,6 @@ data class AppSettings(
     val perAppMode: PerAppMode = PerAppMode.OFF,
     val perAppPackages: Set<String> = emptySet(),
     val pingUrl: String = "https://www.gstatic.com/generate_204",
-    /** Свой User-Agent для подписок; пусто — «Nexo/<версия приложения>» (см. effectiveUserAgent). */
-    val userAgent: String = "",
     /** уровень журнала ядра: none, error, warning, info, debug */
     val logLevel: String = "warning",
     /** Проверять новые версии приложения при запуске (не чаще раза в 12 часов). */
@@ -182,14 +180,13 @@ data class AppSettings(
     val pingType: PingSetting = PingSetting.AUTO,
 )
 
-/** User-Agent для запросов подписок: свой или «Nexo/<текущая версия>». */
-val AppSettings.effectiveUserAgent: String
-    get() = userAgent.trim().takeUnless { it.isEmpty() || it in LEGACY_USER_AGENTS } ?: defaultUserAgent()
-
+/**
+ * User-Agent для запросов подписок — всегда «Nexo/<текущая версия>», пользователь его не меняет:
+ * по нему провайдеры узнают клиент. Сохранённое прежними версиями значение userAgent
+ * при чтении настроек отбрасывается (ignoreUnknownKeys).
+ */
 fun defaultUserAgent(): String = "Nexo/${app.nexo.vpn.BuildConfig.VERSION_NAME}"
 
-/** Прежние значения по умолчанию: у старых установок они сохранены в настройках и заменяются текущим. */
-private val LEGACY_USER_AGENTS = setOf("NexoVPN/1.0")
 
 @Serializable
 data class AppState(

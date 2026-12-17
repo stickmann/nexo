@@ -41,9 +41,8 @@ object SubscriptionUpdater {
             val current = Store.state.value.subscriptions.firstOrNull { it.id == sub.id }
             if (!SubscriptionUpdatePolicy.canApply(current, sub)) return Outcome.Discarded
 
-            val settings = Store.state.value.settings
             val r = SubscriptionFetcher.fetch(
-                context, current!!.url, current.id, settings.effectiveUserAgent,
+                context, current!!.url, current.id, defaultUserAgent(),
                 current.requestTimeoutSec, current.fallbackUrl,
             )
             var applied = false
