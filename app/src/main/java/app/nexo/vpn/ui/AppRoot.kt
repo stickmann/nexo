@@ -47,6 +47,7 @@ private enum class Tab(val title: String, val icon: ImageVector) {
 fun AppRoot(vm: MainViewModel, onToggleVpn: () -> Unit) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var showAppPicker by rememberSaveable { mutableStateOf(false) }
+    var showLogs by rememberSaveable { mutableStateOf(false) }
     val snackbar = remember { SnackbarHostState() }
 
     LaunchedEffect(Unit) {
@@ -75,6 +76,11 @@ fun AppRoot(vm: MainViewModel, onToggleVpn: () -> Unit) {
         AppPickerScreen(vm = vm, onBack = { showAppPicker = false })
         return
     }
+    if (showLogs) {
+        BackHandler { showLogs = false }
+        LogScreen(vm = vm, onBack = { showLogs = false })
+        return
+    }
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
@@ -96,7 +102,7 @@ fun AppRoot(vm: MainViewModel, onToggleVpn: () -> Unit) {
         when (Tab.entries[tab]) {
             Tab.HOME -> HomeScreen(vm, onToggleVpn, openServers = { tab = 1 }, modifier = m)
             Tab.SERVERS -> ServersScreen(vm, modifier = m)
-            Tab.SETTINGS -> SettingsScreen(vm, openAppPicker = { showAppPicker = true }, modifier = m)
+            Tab.SETTINGS -> SettingsScreen(vm, openAppPicker = { showAppPicker = true }, openLogs = { showLogs = true }, modifier = m)
         }
     }
 }

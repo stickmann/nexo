@@ -8,6 +8,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.TrafficStats
 import android.net.VpnService
 import android.os.Build
@@ -105,6 +108,13 @@ class NexoVpnService : VpnService() {
     private var tun: ParcelFileDescriptor? = null
     private var controller: CoreController? = null
     private var trafficJob: Job? = null
+    private var watchdogJob: Job? = null
+    private var reconnectJob: Job? = null
+    @Volatile private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    /** Сеть, через которую ядро подключалось в последний раз; смена — повод переподключиться. */
+    @Volatile private var activeNetwork: Network? = null
+    /** Времена недавних автоматических перезапусков: ограничение, чтобы не уйти в цикл. */
+    private val autoRestarts = ArrayDeque<Long>()
 
     private val callback = object : CoreCallbackHandler {
         override fun startup(): Long = 0
@@ -125,8 +135,9 @@ class NexoVpnService : VpnService() {
         return START_STICKY
     }
 
-    private fun startVpn() {
+    private fun startVpn(auto: Boolean = false) {
         if (destroyed) return
+        if (!auto) synchronized(autoRestarts) { autoRestarts.clear() }
         val profile = Store.selected
         startForegroundCompat(buildNotification(profile?.remark ?: "", connecting = true))
         if (profile == null) {
@@ -163,6 +174,8 @@ class NexoVpnService : VpnService() {
                     _status.value = VpnStatus.Connected(profile.id, System.currentTimeMillis())
                     notify(buildNotification(profile.remark, connecting = false))
                     startTrafficMonitor()
+                    startWatchdog()
+                    watchNetwork()
                 } catch (e: Throwable) {
                     Log.e(TAG, "start failed", e)
                     teardown()
@@ -257,9 +270,125 @@ class NexoVpnService : VpnService() {
         }
     }
 
+    /**
+     * Проверка, что соединение живо. Бывает, что значок VPN горит, а трафик не идёт: ядро
+     * остановилось или соединения с сервером «повисли». Раз в минуту запрашиваем URL проверки
+     * задержки через само ядро; после трёх неудач подряд (с короткими повторами) перезапускаемся.
+     */
+    private fun startWatchdog() {
+        watchdogJob?.cancel()
+        watchdogJob = scope.launch {
+            var failures = 0
+            while (isActive) {
+                delay(if (failures == 0) 60_000 else 10_000)
+                val core = controller ?: continue
+                if (_status.value !is VpnStatus.Connected) continue
+                if (!core.isRunning) {
+                    Log.w(TAG, "core stopped unexpectedly, restarting")
+                    autoRestart("ядро остановилось")
+                    return@launch
+                }
+                // Без сети проверять нечего: перезапуск не поможет, дождёмся её появления
+                if (!hasUnderlyingNetwork()) { failures = 0; continue }
+                val ok = runCatching { core.measureDelay(Store.state.value.settings.pingUrl) > 0 }.getOrDefault(false)
+                failures = if (ok) 0 else failures + 1
+                if (failures >= 3) {
+                    Log.w(TAG, "health check failed 3 times, restarting")
+                    autoRestart("сервер не отвечает")
+                    return@launch
+                }
+            }
+        }
+    }
+
+    private fun hasUnderlyingNetwork(): Boolean {
+        val cm = getSystemService(ConnectivityManager::class.java) ?: return true
+        // Nexo вне туннеля, поэтому activeNetwork для него — настоящая сеть, а не VPN
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork ?: return false) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }
+
+    /**
+     * Следим за основной сетью (Wi-Fi, мобильная). Nexo исключён из туннеля, поэтому для него
+     * основная сеть — настоящая, а не VPN. При переходе на другую сеть старые соединения ядра
+     * остаются привязаны к исчезнувшему интерфейсу: перезапускаем ядро на новой сети.
+     */
+    private fun watchNetwork() {
+        if (networkCallback != null) return
+        val cm = getSystemService(ConnectivityManager::class.java) ?: return
+        val cb = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) = onNetworkChanged(network)
+            override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+                // Отмечаем исходную сеть, если onAvailable пришёл раньше Connected
+                if (activeNetwork == null) activeNetwork = network
+            }
+        }
+        runCatching { cm.registerDefaultNetworkCallback(cb) }
+            .onSuccess { networkCallback = cb }
+            .onFailure { Log.w(TAG, "registerDefaultNetworkCallback", it) }
+    }
+
+    private fun unwatchNetwork() {
+        reconnectJob?.cancel()
+        reconnectJob = null
+        val cb = networkCallback ?: return
+        networkCallback = null
+        activeNetwork = null
+        runCatching { getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(cb) }
+    }
+
+    private fun onNetworkChanged(network: Network) {
+        runCatching { setUnderlyingNetworks(arrayOf(network)) }
+        val previous = activeNetwork
+        activeNetwork = network
+        // Первый вызов сразу после регистрации сообщает текущую сеть — это не смена
+        if (previous == null || previous == network) return
+        if (!Store.state.value.settings.reconnectOnNetworkChange) return
+        reconnectJob?.cancel()
+        reconnectJob = scope.launch {
+            // Переключение сетей приходит пачкой событий: ждём, пока сеть устоится
+            delay(1_500)
+            if (_status.value is VpnStatus.Connected) {
+                Log.i(TAG, "network changed, reconnecting")
+                autoRestart("сменилась сеть")
+            }
+        }
+    }
+
+    /** Не больше 5 автоматических перезапусков за 5 минут, дальше — ошибка вместо цикла. */
+    private fun autoRestart(reason: String) {
+        val now = System.currentTimeMillis()
+        val allowed = synchronized(autoRestarts) {
+            while (autoRestarts.isNotEmpty() && now - autoRestarts.first() > 5 * 60_000L) autoRestarts.removeFirst()
+            if (autoRestarts.size >= 5) false else { autoRestarts.addLast(now); true }
+        }
+        if (allowed) {
+            startVpn(auto = true)
+        } else {
+            Log.e(TAG, "too many automatic restarts ($reason), giving up")
+            _status.value = VpnStatus.Error("Соединение постоянно обрывается ($reason). Попробуйте другой сервер")
+            stopVpnKeepingError()
+        }
+    }
+
+    private fun stopVpnKeepingError() {
+        unwatchNetwork()
+        scope.launch {
+            lock.withLock {
+                teardown()
+                if (!destroyed) {
+                    ServiceCompat.stopForeground(this@NexoVpnService, ServiceCompat.STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                }
+            }
+        }
+    }
+
     private fun teardown() {
         trafficJob?.cancel()
         trafficJob = null
+        watchdogJob?.cancel()
+        watchdogJob = null
         _traffic.value = Traffic()
         runCatching { controller?.stopLoop() }.onFailure { Log.w(TAG, "stopLoop", it) }
         controller = null
@@ -268,6 +397,7 @@ class NexoVpnService : VpnService() {
     }
 
     private fun stopVpn() {
+        unwatchNetwork()
         scope.launch {
             lock.withLock {
                 teardown()
@@ -288,6 +418,7 @@ class NexoVpnService : VpnService() {
         // Prevent queued starts from acquiring the lock after destruction begins.
         // Wait for any in-flight start/stop transition before releasing native core and TUN.
         destroyed = true
+        unwatchNetwork()
         runBlocking(Dispatchers.IO) {
             lock.withLock { teardown() }
         }

@@ -54,6 +54,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.material3.LocalTextStyle
+import androidx.compose.material3.ProvideTextStyle
+import androidx.compose.ui.unit.Dp
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.nexo.vpn.data.ServerProfile
@@ -85,9 +89,14 @@ fun HomeScreen(vm: MainViewModel, onToggle: () -> Unit, openServers: () -> Unit,
         LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.onResumeAfterRenewal() }
         sub?.let { s -> SubscriptionCard(s, onRenew = { ctx -> vm.openRenewal(ctx, s) }) }
 
-        Spacer(Modifier.weight(1f))
-        ConnectButton(status, enabled = selected != null, onClick = onToggle)
-        Spacer(Modifier.height(24.dp))
+        // Кнопка занимает свободное место, но не больше 240 dp: на невысоких экранах и при длинном
+        // объявлении провайдера она уменьшается, а не выталкивает карточку сервера за нижний край.
+        Spacer(Modifier.height(16.dp))
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+            val side = minOf(maxWidth, maxHeight, 240.dp)
+            ConnectButton(status, enabled = selected != null, onClick = onToggle, size = side)
+        }
+        Spacer(Modifier.height(16.dp))
 
         val (title, color) = when (val s = status) {
             VpnStatus.Idle -> "Не подключено" to Muted
@@ -108,9 +117,9 @@ fun HomeScreen(vm: MainViewModel, onToggle: () -> Unit, openServers: () -> Unit,
             }
         }
 
-        Spacer(Modifier.weight(1f))
+        Spacer(Modifier.height(20.dp))
         ServerCard(selected, selected?.let { pings[it.id] }, onClick = openServers)
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(24.dp))
     }
 }
 
@@ -124,23 +133,25 @@ private fun SpeedLabel(icon: androidx.compose.ui.graphics.vector.ImageVector, te
 }
 
 @Composable
-private fun ConnectButton(status: VpnStatus, enabled: Boolean, onClick: () -> Unit) {
+private fun ConnectButton(status: VpnStatus, enabled: Boolean, onClick: () -> Unit, size: Dp = 240.dp) {
     val target = when (status) {
         is VpnStatus.Connected -> Green
         VpnStatus.Connecting -> Amber
         else -> Accent
     }
     val color by animateColorAsState(target, tween(400), label = "btn")
-    Box(contentAlignment = Alignment.Center, modifier = Modifier.size(240.dp)) {
+    // Пропорции рассчитаны на 240 dp: кольцо 210, кнопка 180, значок 84
+    val k = size / 240.dp
+    Box(contentAlignment = Alignment.Center, modifier = Modifier.size(size)) {
         // Бесконечная анимация только на время подключения: в покое экран не тратит батарею
-        if (status is VpnStatus.Connecting) PulseRing(color)
+        if (status is VpnStatus.Connecting) PulseRing(color, 180.dp * k)
         if (status is VpnStatus.Connected) {
-            Box(Modifier.size(210.dp).clip(CircleShape).background(color.copy(alpha = 0.12f)))
+            Box(Modifier.size(210.dp * k).clip(CircleShape).background(color.copy(alpha = 0.12f)))
         }
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
-                .size(180.dp)
+                .size(180.dp * k)
                 .clip(CircleShape)
                 .background(Brush.radialGradient(listOf(color.copy(alpha = 0.35f), Surface1)))
                 .border(3.dp, color, CircleShape)
@@ -148,14 +159,14 @@ private fun ConnectButton(status: VpnStatus, enabled: Boolean, onClick: () -> Un
         ) {
             Icon(
                 Icons.Rounded.PowerSettingsNew, contentDescription = "Подключить",
-                tint = if (enabled) color else Muted, modifier = Modifier.size(84.dp),
+                tint = if (enabled) color else Muted, modifier = Modifier.size(84.dp * k),
             )
         }
     }
 }
 
 @Composable
-private fun PulseRing(color: Color) {
+private fun PulseRing(color: Color, size: Dp) {
     val pulse = rememberInfiniteTransition(label = "pulse")
     val ring by pulse.animateFloat(
         initialValue = 1f, targetValue = 1.25f,
@@ -165,12 +176,14 @@ private fun PulseRing(color: Color) {
         initialValue = 0.5f, targetValue = 0f,
         animationSpec = infiniteRepeatable(tween(1200, easing = LinearEasing), RepeatMode.Restart), label = "alpha",
     )
-    Box(Modifier.size(180.dp).scale(ring).clip(CircleShape).background(color.copy(alpha = ringAlpha)))
+    Box(Modifier.size(size).scale(ring).clip(CircleShape).background(color.copy(alpha = ringAlpha)))
 }
 
 @Composable
 private fun SubscriptionCard(sub: Subscription, onRenew: (android.content.Context) -> Unit) {
     val context = LocalContext.current
+    // Мелкий текст карточки с плотным межстрочным интервалом: по умолчанию у Material он 24 sp
+    ProvideTextStyle(LocalTextStyle.current.copy(lineHeight = 18.sp)) {
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Surface1).padding(16.dp)
     ) {
@@ -207,8 +220,13 @@ private fun SubscriptionCard(sub: Subscription, onRenew: (android.content.Contex
             )
         }
         if (sub.announce.isNotBlank()) {
-            Spacer(Modifier.height(6.dp))
-            Text(sub.announce, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface)
+            Spacer(Modifier.height(8.dp))
+            // Текст как прислал провайдер, только мельче и плотнее
+            Text(
+                sub.announce,
+                fontSize = 12.sp, lineHeight = 15.sp,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
+            )
         }
         SubInfoBlock(sub, context)
         if (RenewalPolicy.safeUrl(sub.webPageUrl) != null) {
@@ -228,6 +246,7 @@ private fun SubscriptionCard(sub: Subscription, onRenew: (android.content.Contex
                 Text("Продлить подписку", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
             }
         }
+    }
     }
 }
 
