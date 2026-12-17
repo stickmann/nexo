@@ -64,4 +64,11 @@ class SubscriptionUpdatePolicyTest {
         assertNull(SubscriptionUpdatePolicy.resolveUrlChange("https://example.com/sub", "", "evil.com/x?"))
         assertNull(SubscriptionUpdatePolicy.resolveUrlChange("https://example.com/sub", "", "user@evil.com"))
     }
+
+    @Test
+    fun updateIntervalKeptWhenProviderOmitsIt() {
+        assertEquals(6, SubscriptionUpdatePolicy.updateInterval(previous = 6, received = 0))
+        assertEquals(2, SubscriptionUpdatePolicy.updateInterval(previous = 6, received = 2))
+        assertEquals(0, SubscriptionUpdatePolicy.updateInterval(previous = 0, received = 0))
+    }
 }

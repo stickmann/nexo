@@ -57,7 +57,10 @@ data class SubscriptionMeta(
     val muxQuic: MuxQuic = MuxQuic.REJECT,
     /** 0 — провайдер не задал. */
     val requestTimeoutSec: Int = 0,
-    val routingEnabled: Boolean = true,
+    /** null — провайдер не прислал routing-enable: сохраняется прежнее значение (как в Happ). */
+    val routingEnabled: Boolean? = null,
+    /** null — ключа routing нет или он не разобран: сохраняется прежний профиль. */
+    val routingProfile: RoutingProfile? = null,
     val pinned: Boolean = false,
     val fallbackUrl: String = "",
     val subInfoText: String = "",

@@ -4,7 +4,9 @@ import app.nexo.vpn.data.AppSettings
 import app.nexo.vpn.data.LinkParser
 import app.nexo.vpn.data.MuxQuic
 import app.nexo.vpn.data.Protocol
+import app.nexo.vpn.data.DnsEndpoint
 import app.nexo.vpn.data.RoutingMode
+import app.nexo.vpn.data.RoutingProfile
 import app.nexo.vpn.data.ServerProfile
 import org.json.JSONArray
 import org.json.JSONObject
@@ -393,5 +395,70 @@ class XrayConfigBuilderTest {
         assertFalse(c.has("inbounds"))
         assertEquals(1, c.getJSONArray("outbounds").length())
         assertFalse(proxy(c).has("mux"))
+    }
+
+    private fun withProfile(rp: RoutingProfile, s: AppSettings = settings, geo: Boolean = true) =
+        JSONObject(XrayConfigBuilder.build(profile(reality), s, geo, routingProfile = rp))
+
+    @Test
+    fun providerProfileReplacesUserMode() {
+        val rp = RoutingProfile(
+            name = "P", routeOrder = listOf("proxy", "direct", "block"), domainStrategy = "IPOnDemand",
+            directIp = listOf("10.0.0.0/8", "geoip:ru"), directSites = listOf("domain:ya.ru", "geosite:category-ru"),
+            proxySites = listOf("full:www.example.com"), blockIp = listOf("203.0.113.9"),
+        )
+        val c = withProfile(rp, settings.copy(routing = RoutingMode.BYPASS_RU))
+        val r = rules(c).filter { it.optString("outboundTag") != "dns-out" && !(it.has("ip") && it.getJSONArray("ip").strings() == listOf("::/0")) }
+        assertEquals(listOf("proxy", "direct", "direct", "block"), r.map { it.getString("outboundTag") })
+        assertEquals(listOf("full:www.example.com"), r[0].getJSONArray("domain").strings())
+        assertEquals(listOf("domain:ya.ru", "geosite:category-ru"), r[1].getJSONArray("domain").strings())
+        assertEquals(listOf("10.0.0.0/8", "geoip:ru"), r[2].getJSONArray("ip").strings())
+        assertEquals("IPOnDemand", c.getJSONObject("routing").getString("domainStrategy"))
+        // правил режима «Обход РФ» нет: действует профиль
+        assertFalse(rules(c).any { it.has("domain") && "domain:ru" in it.getJSONArray("domain").strings() })
+    }
+
+    @Test
+    fun providerProfileDns() {
+        val rp = RoutingProfile(name = "P", directSites = listOf("domain:ya.ru"))
+        val dns = withProfile(rp).getJSONObject("dns")
+        val servers = dns.getJSONArray("servers")
+        val domestic = servers.getJSONObject(0)
+        assertEquals("https+local://dns.google/dns-query", domestic.getString("address"))
+        assertEquals(listOf("domain:ya.ru"), domestic.getJSONArray("domains").strings())
+        assertEquals("https://cloudflare-dns.com/dns-query", servers.getString(1))
+        assertEquals("1.1.1.1", dns.getJSONObject("hosts").getString("cloudflare-dns.com"))
+        // без directSites — только внешний DNS; не-URL при DoH — по IP
+        val plain = withProfile(RoutingProfile(name = "P", remoteDns = DnsEndpoint("DoH", "8.8.8.8", "8.8.8.8")))
+            .getJSONObject("dns").getJSONArray("servers")
+        assertEquals(listOf("8.8.8.8"), plain.strings())
+    }
+
+    @Test
+    fun providerProfileGlobalProxyOffSendsRestDirect() {
+        val last = rules(withProfile(RoutingProfile(name = "P", globalProxy = false))).last()
+        assertEquals("tcp,udp", last.getString("network"))
+        assertEquals("direct", last.getString("outboundTag"))
+        assertFalse(rules(withProfile(RoutingProfile(name = "P"))).any { it.has("network") && !it.has("port") })
+    }
+
+    @Test
+    fun providerProfileDropsGeoEntriesWithoutGeoFiles() {
+        val rp = RoutingProfile(name = "P", directIp = listOf("geoip:ru", "10.0.0.0/8"), directSites = listOf("geosite:category-ru"))
+        val c = withProfile(rp, geo = false)
+        val all = rules(c).flatMap { r -> listOf("ip", "domain").filter(r::has).flatMap { r.getJSONArray(it).strings() } }
+        assertFalse(all.any { it.startsWith("geo") })
+        assertTrue("10.0.0.0/8" in all)
+        assertEquals(1, c.getJSONObject("dns").getJSONArray("servers").length())
+    }
+
+    @Test
+    fun happExportBuildsConfig() {
+        val rp = app.nexo.vpn.data.RoutingProfileParser.parse(app.nexo.vpn.data.ProviderProfiles.HAPP_EXPORT)!!
+        val c = withProfile(rp)
+        // block пуст → первая группа правил профиля — direct с шестью адресами
+        val first = rules(c).first { it.optString("outboundTag") in setOf("direct", "proxy", "block") && it.has("ip") && it.getJSONArray("ip").strings() != listOf("::/0") }
+        assertEquals("direct", first.getString("outboundTag"))
+        assertEquals(6, first.getJSONArray("ip").length())
     }
 }

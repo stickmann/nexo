@@ -102,6 +102,8 @@ data class Subscription(
     val muxQuic: MuxQuic = MuxQuic.REJECT,
     val requestTimeoutSec: Int = 0,
     val routingEnabled: Boolean = true,
+    /** Профиль маршрутизации от провайдера (ключ routing); сохраняется, если в новом ответе его нет. */
+    val routingProfile: RoutingProfile? = null,
     val pinned: Boolean = false,
     val fallbackUrl: String = "",
     val subInfoText: String = "",
@@ -172,6 +174,8 @@ data class AppSettings(
     val logLevel: String = "warning",
     /** Проверять новые версии приложения при запуске (не чаще раза в 12 часов). */
     val checkAppUpdates: Boolean = true,
+    /** Не применять маршрутизацию из подписки (как Ignore routing import в Happ). */
+    val ignoreProviderRouting: Boolean = false,
 )
 
 /** User-Agent для запросов подписок: свой или «Nexo/<текущая версия>». */
@@ -199,6 +203,12 @@ data class AppState(
 
 /** Prevents stale subscription responses from resurrecting deleted or edited subscriptions. */
 object SubscriptionUpdatePolicy {
+    /**
+     * Интервал обновления: если провайдер в этот раз его не прислал (0), остаётся прежний.
+     * Так ведёт себя Happ 4.13.0: при пропуске ключа сохранился интервал 6 ч (реверс, этап 17).
+     */
+    fun updateInterval(previous: Int, received: Int): Int = if (received > 0) received else previous
+
     fun canApply(current: Subscription?, requested: Subscription): Boolean =
         current != null && current.id == requested.id && current.url == requested.url
 

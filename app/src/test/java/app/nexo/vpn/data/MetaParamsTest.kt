@@ -87,8 +87,16 @@ class MetaParamsTest {
     }
 
     @Test
-    fun routingEnabledDefaultsToTrue() {
-        assertEquals(true, MetaParams.parse(emptyMap()).routingEnabled)
+    fun routingEnabledUnsetWhenAbsent() {
+        // Пропуск routing-enable не меняет сохранённое значение (как в Happ): null = «не прислано»
+        assertNull(MetaParams.parse(emptyMap()).routingEnabled)
+    }
+
+    @Test
+    fun updateIntervalBounds() {
+        assertEquals(730, MetaParams.parse(mapOf("profile-update-interval" to "730")).updateIntervalHours)
+        assertEquals(0, MetaParams.parse(mapOf("profile-update-interval" to "731")).updateIntervalHours)
+        assertEquals(0, MetaParams.parse(mapOf("profile-update-interval" to "0")).updateIntervalHours)
     }
 
     @Test
