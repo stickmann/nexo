@@ -54,7 +54,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.runtime.remember
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.ui.unit.Dp
@@ -220,16 +219,13 @@ private fun SubscriptionCard(sub: Subscription, onRenew: (android.content.Contex
                 color = if (days < 3) Amber else Muted, fontSize = 13.sp,
             )
         }
-        val announce = remember(sub.announce) { tidyAnnounce(sub.announce) }
-        if (announce.isNotEmpty()) {
-            Spacer(Modifier.height(10.dp))
+        if (sub.announce.isNotBlank()) {
+            Spacer(Modifier.height(8.dp))
+            // Текст как прислал провайдер, только мельче и плотнее
             Text(
-                announce,
-                fontSize = 12.sp, lineHeight = 16.sp,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f),
-                maxLines = 6, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Surface2)
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                sub.announce,
+                fontSize = 12.sp, lineHeight = 15.sp,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
             )
         }
         SubInfoBlock(sub, context)
@@ -253,16 +249,6 @@ private fun SubscriptionCard(sub: Subscription, onRenew: (android.content.Contex
     }
     }
 }
-
-/**
- * Объявление провайдера (announce): убираем обрамление вида «=== текст ===», пробелы по краям
- * строк и пустые строки — на телефоне они только переносятся и сдвигают текст.
- */
-internal fun tidyAnnounce(raw: String): String =
-    raw.lines()
-        .map { it.trim().trim('=', '-', '*', '~').trim() }
-        .filter { it.isNotEmpty() }
-        .joinToString("\n")
 
 /**
  * Сообщения провайдера: sub-expire (скоро закончится) и sub-info-* (произвольный текст с кнопкой).
